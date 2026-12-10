@@ -1,0 +1,14 @@
+# 내려받은 도구 (npm install로 다시 만든다)
+node_modules/
+# wrangler dev가 만드는 로컬 데이터베이스·임시 파일
+.wrangler/
+# 로컬 시험용 비밀값 (절대 올리지 않는다)
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+*.log
+.DS_Store
+
+# 파이썬이 만드는 임시 파일
+__pycache__/

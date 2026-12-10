@@ -1,0 +1,17 @@
+# Cloudflare가 화면 파일(public 폴더)을 보낼 때 붙이는 보안 머리글
+# (서버 코드 /api/* 의 응답에는 적용되지 않는다. 그쪽은 src/server.js가 직접 붙인다)
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+
+# 글꼴 파일은 이름이 바뀌지 않으므로 1년 동안 다시 받지 않는다
+/fonts/*.woff2
+  Cache-Control: public, max-age=31536000, immutable
+
+# 서비스 워커는 언제나 새로 확인한다 (새 버전이 바로 퍼지도록)
+/sw.js
+  Cache-Control: no-cache

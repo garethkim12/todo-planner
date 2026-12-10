@@ -1,0 +1,16 @@
+{
+  "name": "todo-planner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "투두 플래너 — Cloudflare Workers 무료 플랜으로 운영하는 플래너 웹앱과 기기 연결(동기화) 서버",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}
