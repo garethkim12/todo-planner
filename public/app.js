@@ -40,6 +40,309 @@ function weekLabel(ws){
 }
 
 /* =====================================================================
+   1-2. 계산 모듈(PL) — 화면(DOM)과 앱 상태(S)를 전혀 모르는 순수 함수만 모았다.
+   그래서 Node 시험(test/logic.test.mjs)이 [PL-BEGIN]~[PL-END] 사이만 잘라 내어 그대로 돌린다. 이 두 표시 줄은 지우지 말 것.
+   - 시각 읽기·쓰기 (14:00, 90분) · 빠른 추가 문장 해석 ("내일 오후 3시 팀 회의 30분 #업무 !!")
+   - 시간표에서 겹친 일정을 나란히 놓는 계산 · 반복 규칙(RFC 5545의 일부)과 회차 계산 · 저장 형식 3 보정
+   바탕: 외부 피드백판(PWA 3단계)의 js/logic.js. 구글 캘린더용 칸은 빼고, 시각과 떨어진 '저녁'·'아침'도 읽게 고쳤다.
+   ===================================================================== */
+/* [PL-BEGIN] */
+const PL = (function (){
+'use strict';
+const SCHEMA = 3;                                  // 백업 파일의 형식 번호 (1·2는 그대로 불러온다)
+const pad2 = n => String(n).padStart(2, '0');
+const parseK = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fmtK = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const addK = (s, n) => { const d = parseK(s); d.setDate(d.getDate() + n); return fmtK(d); };
+const isK = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && fmtK(parseK(v)) === v;
+const wdOf = s => parseK(s).getDay();             // 0=일 … 6=토
+const gapK = (a, b) => { const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number); return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 864e5); };
+
+/* ---------- 시각 ---------- */
+// 'HH:MM' → 0~1439분 (잘못된 값이면 null)
+function clockToMin(s){
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(typeof s === 'string' ? s.trim() : '');
+  return m ? +m[1] * 60 + +m[2] : null;
+}
+function fmtClock(min){
+  const v = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${pad2(Math.floor(v / 60))}:${pad2(v % 60)}`;
+}
+function fmtDur(min){
+  if (!(min > 0)) return '';
+  if (min < 60) return `${min}분`;
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `${h}시간 ${m}분` : `${h}시간`;
+}
+// '14:00' + 90분 → '15:30' (자정을 넘으면 24:00에서 자른다)
+function endClock(at, dur){
+  const s = clockToMin(at);
+  if (s === null) return '';
+  const e = Math.min(s + (dur || 60), 1440);
+  return e === 1440 ? '24:00' : fmtClock(e);
+}
+
+/* ---------- 빠른 추가 문장 해석 ----------
+   입력: "내일 오후 3시 팀 회의 30분 #업무 !!"   출력: { title, at, dur, date, due, cat, prio, rrule }
+   - 날짜 낱말·시각·길이·분류·중요도·반복은 '띄어쓰기로 구분된 덩어리'일 때만 읽는다 (제목 속 글자를 잘못 먹지 않게)
+   - 오전·오후가 없는 1~6시는 오후로 본다 ("3시" → 15:00). 7~12시는 그대로
+   - '저녁 약속 7시'처럼 오전·오후 낱말이 시각과 떨어져 있으면 그 낱말을 따르되, 낱말은 제목에 남긴다 */
+const MER = /(\s)(오전|오후|아침|저녁|밤|새벽)(?=\s)/;
+const PM = new Set(['오후', '저녁', '밤']);
+function hourOf(h, mer){
+  h = +h;
+  if (PM.has(mer)){ if (h < 12) h += 12; }
+  else if (mer === '오전' || mer === '아침' || mer === '새벽'){ if (h === 12) h = 0; }
+  else if (h >= 1 && h <= 6) h += 12;
+  return h;
+}
+const WDK = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
+function parseQuick(raw, ctx){
+  const today = ctx && isK(ctx.today) ? ctx.today : fmtK(new Date());
+  const base = ctx && isK(ctx.base) ? ctx.base : today;          // 날짜를 안 적었을 때 쓸 날 (보고 있는 날)
+  let s = ' ' + String(raw || '').replace(/\s+/g, ' ').trim() + ' ';
+  const out = { title: '', at: '', dur: 0, date: '', due: '', cat: '', prio: '', rrule: '' };
+  let rep = null;
+  const hint = (MER.exec(s) || [])[2] || '';                       // 떨어져 있는 오전·오후 낱말
+  const pmFix = m => PM.has(hint) && m < 720 ? m + 720 : m;        // '저녁 7:30'처럼 쓴 HH:MM
+  const take = (re, fn) => { s = s.replace(re, (...a) => { const r = fn(...a); return r === null ? a[0] : ' '; }); };
+
+  // 14:00-15:30 (시작-끝)
+  take(/(\s)(\d{1,2}):(\d{2})\s*[-~–]\s*(\d{1,2}):(\d{2})(?=\s)/, (m, sp, h1, m1, h2, m2) => {
+    let a = clockToMin(`${h1}:${m1}`), b = clockToMin(`${h2}:${m2}`);
+    if (a === null || b === null) return null;
+    a = pmFix(a); b = pmFix(b);
+    if (b <= a) return null;
+    out.at = fmtClock(a); out.dur = b - a; return true;
+  });
+  // 14:00
+  if (!out.at) take(/(\s)(\d{1,2}):(\d{2})(?=\s)/, (m, sp, h, mi) => {
+    const a = clockToMin(`${h}:${mi}`); if (a === null) return null;
+    out.at = fmtClock(pmFix(a)); return true;
+  });
+  // 오후 3시 / 3시 30분 / 3시 반 / 14시
+  if (!out.at) take(/(\s)(?:(오전|오후|아침|저녁|밤|새벽)\s*)?(\d{1,2})시(?:\s*(\d{1,2})분|\s*(반))?(?=\s)/, (m, sp, mer, h, mi, half) => {
+    const hh = hourOf(h, mer || hint); if (hh > 23) return null;
+    const mm = half ? 30 : (mi ? +mi : 0); if (mm > 59) return null;
+    out.at = fmtClock(hh * 60 + mm); return true;
+  });
+  // 1시간 30분 / 2시간 / 1.5시간
+  if (!out.dur) take(/(\s)(\d+(?:\.\d+)?)시간(?:\s*(\d{1,2})분)?(?=\s)/, (m, sp, h, mi) => {
+    const v = Math.round(parseFloat(h) * 60 + (mi ? +mi : 0)); if (v < 5 || v > 1440) return null;
+    out.dur = v; return true;
+  });
+  // 30분
+  if (!out.dur) take(/(\s)(\d{1,3})분(?=\s)/, (m, sp, mi) => {
+    const v = +mi; if (v < 5 || v > 1440) return null;
+    out.dur = v; return true;
+  });
+  // 반복: 매일, 매주 (월요일|월·수·금), 매월 (25일), 매년
+  take(/(\s)매일(?=\s)/, () => { rep = { freq: 'DAILY' }; return true; });
+  take(/(\s)매주\s+((?:[일월화수목금토][·,]?)+)(?:요일)?(?=\s)/, (m, sp, ds) => {
+    const days = [...new Set([...ds].filter(c => c in WDK).map(c => WDK[c]))];
+    if (!days.length) return null;
+    rep = { freq: 'WEEKLY', byday: days }; return true;
+  });
+  if (!rep) take(/(\s)매주(?=\s)/, () => { rep = { freq: 'WEEKLY', byday: [] }; return true; });
+  take(/(\s)매월(?:\s+(\d{1,2})일)?(?=\s)/, (m, sp, da) => {
+    if (da && (+da < 1 || +da > 31)) return null;
+    rep = { freq: 'MONTHLY', day: da ? +da : 0 }; return true;
+  });
+  take(/(\s)매년(?=\s)/, () => { rep = { freq: 'YEARLY' }; return true; });
+  // 날짜: 오늘 내일 모레 글피
+  take(/(\s)(오늘|내일|모레|글피)(?=\s)/, (m, sp, w) => { out.date = addK(today, { 오늘: 0, 내일: 1, 모레: 2, 글피: 3 }[w]); return true; });
+  // 날짜: 이번 주말(다가오는 토요일)
+  take(/(\s)(?:이번\s*)?주말(?=\s)/, () => { out.date = addK(today, (6 - wdOf(today) + 7) % 7); return true; });
+  // 날짜: (다음 주) 금요일
+  take(/(\s)(다음\s*주\s*)?([일월화수목금토])요일(?=\s)/, (m, sp, nx, w) => {
+    const target = WDK[w];
+    if (nx){
+      const toMon = ((1 - wdOf(today) + 7) % 7) || 7;             // 다음 월요일까지
+      out.date = addK(today, toMon + ((target + 6) % 7));
+    } else out.date = addK(today, ((target - wdOf(today) + 7) % 7) || 7);
+    return true;
+  });
+  // 날짜: 12/25, 12월 25일 (지났으면 내년)
+  const md = (mo, da) => {
+    mo = +mo; da = +da;
+    if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
+    const y = +today.slice(0, 4);
+    let k = `${y}-${pad2(mo)}-${pad2(da)}`;
+    if (!isK(k)) return null;
+    if (k < today) k = `${y + 1}-${pad2(mo)}-${pad2(da)}`;
+    return isK(k) ? k : null;
+  };
+  take(/(\s)(\d{1,2})월\s*(\d{1,2})일(?=\s)/, (m, sp, mo, da) => { const k = md(mo, da); if (!k) return null; out.date = k; return true; });
+  take(/(\s)(\d{1,2})\/(\d{1,2})(?=\s)/, (m, sp, mo, da) => { const k = md(mo, da); if (!k) return null; out.date = k; return true; });
+  // ~12/10 또는 ~+3 (목표 일자: 시작일부터 며칠에 걸치는 할 일)
+  take(/(\s)~(?:(\d{1,2})\/(\d{1,2})|\+(\d{1,3}))(?=\s)/, (m, sp, mo, da, plus) => {
+    const k = plus ? addK(out.date || base, +plus) : md(mo, da);
+    if (!k) return null; out.due = k; return true;
+  });
+  // #분류
+  take(/(\s)#(\S+)(?=\s)/, (m, sp, name) => { out.cat = name.slice(0, 20); return true; });
+  // !, !!, !!!, !높음 !보통 !낮음
+  take(/(\s)(!{1,3}|!(?:높음|보통|낮음))(?=\s)/, (m, sp, ex) => {
+    out.prio = /^!+$/.test(ex) ? ['l', 'm', 'h'][ex.length - 1] : { '!높음': 'h', '!보통': 'm', '!낮음': 'l' }[ex];
+    return true;
+  });
+  if (rep){
+    // 요일·일을 적었는데 날짜가 없으면, 그 요일·일이 처음 오는 날부터 시작한다
+    if (!out.date && rep.freq === 'WEEKLY' && rep.byday.length){
+      let k = base; for (let i = 0; i < 7 && !rep.byday.includes(wdOf(k)); i++) k = addK(k, 1);
+      out.date = k;
+    } else if (!out.date && rep.freq === 'MONTHLY' && rep.day){
+      const [y, m] = base.split('-').map(Number);
+      for (let i = 0; i < 14 && !out.date; i++){
+        const idx = m - 1 + i, yy = y + Math.floor(idx / 12), mm = idx % 12, dim = new Date(yy, mm + 1, 0).getDate();
+        const k = `${yy}-${pad2(mm + 1)}-${pad2(Math.min(rep.day, dim))}`;
+        if (k >= base) out.date = k;
+      }
+    }
+    out.rrule = buildRrule({ freq: rep.freq, interval: 1, byday: rep.byday || [] });
+  }
+  out.title = s.replace(/\s+/g, ' ').trim();
+  if (out.at && !out.dur) out.dur = 60;
+  if (out.date && out.due && out.due < out.date) out.due = out.date;
+  return out;
+}
+
+/* ---------- 시간표: 겹친 일정을 나란히 ----------
+   items: [{ id, s, e }] (분). 겹치는 덩어리마다 칸(col)과 칸 수(cols)를 정한다.
+   너무 짧은 일정도 화면에서는 minMin(기본 30분) 높이를 차지하므로 그만큼으로 겹침을 판단한다. */
+function layoutBlocks(items, minMin){
+  const min = minMin || 30;
+  const arr = items.map(i => ({ id: i.id, s: i.s, e: Math.max(i.e, i.s + min) })).sort((a, b) => a.s - b.s || b.e - a.e);
+  const res = new Map();
+  let group = [], gEnd = -1;
+  const flush = () => {
+    if (!group.length) return;
+    const cols = [];
+    for (const it of group){
+      let c = cols.findIndex(end => end <= it.s);
+      if (c < 0){ c = cols.length; cols.push(0); }
+      cols[c] = it.e;
+      res.set(it.id, { col: c, cols: 0 });
+    }
+    for (const it of group) res.get(it.id).cols = cols.length;
+  };
+  for (const it of arr){
+    if (group.length && it.s >= gEnd){ flush(); group = []; gEnd = -1; }
+    group.push(it);
+    gEnd = Math.max(gEnd, it.e);
+  }
+  flush();
+  return res;
+}
+
+/* ---------- 반복 규칙 (RFC 5545 중 쓰는 부분만) ----------
+   저장 형태: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20261231"
+   - 첫 회차는 할 일의 시작일. 몇 번째 회차든 시작일~목표 일자의 길이(며칠에 걸치는지)는 같다.
+   - 매월 31일처럼 그 달에 없는 날은 그 달의 마지막 날로 당겨서 센다 (RFC는 건너뛰지만, 쓰는 사람 기대에 맞췄다).
+     나중에 구글 캘린더로 보낼 때는 BYMONTHDAY=…;BYSETPOS=-1 로 바꿔 보내야 같은 날이 된다.
+   - 매년 2월 29일은 윤년이 아닌 해에 2월 28일로 센다. */
+const BYD = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const WD_KO = ['일', '월', '화', '수', '목', '금', '토'];
+const mondayFirst = (a, b) => ((a + 6) % 7) - ((b + 6) % 7);
+const RRULE_RE = /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;INTERVAL=\d{1,3})?(;BYDAY=(MO|TU|WE|TH|FR|SA|SU)(,(MO|TU|WE|TH|FR|SA|SU)){0,6})?(;UNTIL=\d{8})?$/;
+function parseRrule(r){
+  if (typeof r !== 'string' || !RRULE_RE.test(r)) return null;
+  const o = { freq: '', interval: 1, byday: [], until: '' };
+  for (const part of r.split(';')){
+    const [k, v] = part.split('=');
+    if (k === 'FREQ') o.freq = v;
+    else if (k === 'INTERVAL') o.interval = Math.max(1, +v);
+    else if (k === 'BYDAY') o.byday = v.split(',').map(x => BYD.indexOf(x));
+    else if (k === 'UNTIL'){ const u = `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`; if (isK(u)) o.until = u; }
+  }
+  return o;
+}
+function buildRrule(o){
+  if (!o || !['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(o.freq)) return '';
+  let s = 'FREQ=' + o.freq;
+  const n = Math.round(Number(o.interval));
+  if (n > 1 && n <= 999) s += ';INTERVAL=' + n;
+  if (o.freq === 'WEEKLY' && Array.isArray(o.byday)){
+    const d = [...new Set(o.byday.map(Number).filter(x => x >= 0 && x <= 6))].sort(mondayFirst);
+    if (d.length) s += ';BYDAY=' + d.map(x => BYD[x]).join(',');
+  }
+  if (o.until && isK(o.until)) s += ';UNTIL=' + o.until.replace(/-/g, '');
+  return RRULE_RE.test(s) ? s : '';
+}
+// task: { start, due, rrule } → [from, to]와 겹치는 회차의 시작일 목록 (오름차순)
+function occurrences(task, from, to){
+  const o = task && parseRrule(task.rrule);
+  if (!o || !isK(task.start) || !isK(from) || !isK(to)) return [];
+  const st = task.start, span = Math.max(0, gapK(st, isK(task.due) ? task.due : st));
+  const lo = addK(from, -span), hi = o.until && o.until < to ? o.until : to;
+  if (hi < st || hi < lo) return [];
+  const out = [], push = k => { if (k >= st && k >= lo && k <= hi) out.push(k); };
+  if (o.freq === 'DAILY'){
+    const n = lo > st ? Math.ceil(gapK(st, lo) / o.interval) : 0;
+    for (let k = addK(st, n * o.interval), i = 0; k <= hi && i < 4000; k = addK(k, o.interval), i++) push(k);
+  } else if (o.freq === 'WEEKLY'){
+    const days = (o.byday.length ? o.byday : [wdOf(st)]).slice().sort(mondayFirst);
+    const w0 = addK(st, -((wdOf(st) + 6) % 7));                       // 시작일이 든 주의 월요일
+    const g0 = lo > st ? Math.max(0, Math.floor(gapK(w0, lo) / 7 / o.interval)) : 0;
+    for (let g = g0, i = 0; i < 2000; g++, i++){
+      const ws = addK(w0, g * o.interval * 7);
+      if (ws > hi) break;
+      for (const d of days) push(addK(ws, (d + 6) % 7));
+    }
+  } else {
+    const [y0, m0, d0] = st.split('-').map(Number), month = o.freq === 'MONTHLY';
+    for (let n = 0; n < 1500; n++){
+      const idx = month ? (m0 - 1) + n * o.interval : m0 - 1;
+      const y = month ? y0 + Math.floor(idx / 12) : y0 + n * o.interval, m = month ? idx % 12 : m0 - 1;
+      const k = `${y}-${pad2(m + 1)}-${pad2(Math.min(d0, new Date(y, m + 1, 0).getDate()))}`;
+      if (k > hi) break;
+      push(k);
+    }
+  }
+  return out;
+}
+// 한국어 설명: "매주 월·수", "2주마다 금요일", "매월 11일", "매년 12월 11일 · 2027년 3월 1일까지"
+function describeRrule(r, startK){
+  const o = parseRrule(r);
+  if (!o) return '';
+  const n = o.interval, st = isK(startK) ? startK : '';
+  let t = '';
+  if (o.freq === 'DAILY') t = n === 1 ? '매일' : `${n}일마다`;
+  else if (o.freq === 'WEEKLY'){
+    const d = (o.byday.length ? o.byday : st ? [wdOf(st)] : []).slice().sort(mondayFirst), key = d.join();
+    const names = key === '1,2,3,4,5' ? '평일' : key === '6,0' ? '주말' : d.length === 7 ? '' : d.length === 1 ? WD_KO[d[0]] + '요일' : d.map(x => WD_KO[x]).join('·');
+    t = (n === 1 ? '매주' : `${n}주마다`) + (names ? ' ' + names : '');
+    if (!names && n === 1) t = '매일';
+  } else if (o.freq === 'MONTHLY') t = (n === 1 ? '매월' : `${n}개월마다`) + (st ? ` ${+st.slice(8)}일` : '');
+  else t = (n === 1 ? '매년' : `${n}년마다`) + (st ? ` ${+st.slice(5, 7)}월 ${+st.slice(8)}일` : '');
+  if (o.until) t += ` · ${+o.until.slice(0, 4) === +(st || o.until).slice(0, 4) ? '' : o.until.slice(0, 4) + '년 '}${+o.until.slice(5, 7)}월 ${+o.until.slice(8)}일까지`;
+  return t;
+}
+
+/* ---------- 저장 형식 3: 할 일의 시간·반복·Inbox 칸 ----------
+   예전 할 일(형식 1·2)에는 없던 칸을 채우고, 있는 값은 형식을 확인한다.
+   remind(알림 분)는 지금 화면에서 쓰지 않지만, 외부판 백업을 불러올 때 잃지 않도록 보관한다. */
+const dateMap = (v, max) => {
+  const o = {};
+  if (v && typeof v === 'object') for (const k of Object.keys(v).filter(k => isK(k) && v[k]).sort().slice(-max)) o[k] = true;
+  return o;
+};
+function timeFields(v){
+  v = v && typeof v === 'object' ? v : {};
+  const rrule = typeof v.rrule === 'string' && RRULE_RE.test(v.rrule) ? v.rrule : '';
+  const inbox = !!v.inbox && !rrule;               // Inbox(날짜 없음)와 반복은 함께 쓰지 않는다
+  let at = clockToMin(v.at) === null || inbox ? '' : fmtClock(clockToMin(v.at));
+  let dur = Math.round(Number(v.dur));
+  dur = at && Number.isFinite(dur) && dur >= 5 && dur <= 1440 ? dur : (at ? 60 : 0);
+  const remind = Array.isArray(v.remind) ? (v.remind.map(Number).includes(-1) ? [-1] : [...new Set(v.remind.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 10080))].sort((a, b) => a - b).slice(0, 3)) : [];
+  return { at, dur, rrule, doneOn: dateMap(v.doneOn, 3000), skip: dateMap(v.skip, 1000), remind, inbox, updatedAt: Number(v.updatedAt) > 0 ? Number(v.updatedAt) : 0 };
+}
+
+return { SCHEMA, addK, isK, wdOf, gapK, clockToMin, fmtClock, fmtDur, endClock, parseQuick, layoutBlocks, parseRrule, buildRrule, occurrences, describeRrule, timeFields, RRULE_RE };
+})();
+/* [PL-END] */
+
+/* =====================================================================
    2. 공휴일 — 우주항공청 월력요항 기준 (2026·2027년)
    ===================================================================== */
 const HOLI = {
@@ -100,7 +403,10 @@ const IC = {
   flag: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 14.5V2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4.6 2.6h8l-2 3 2 3h-8z" fill="currentColor"/></svg>',
   up: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5l4.5 7h-9z" fill="currentColor"/></svg>',
   down: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10.5l-4.5-7h9z" fill="currentColor"/></svg>',
-  unfold: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  unfold: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  repeat: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7V6.2A2.2 2.2 0 0 1 4.7 4H12M12 4L10.2 2.2M12 4l-1.8 1.8M13.5 9v.8A2.2 2.2 0 0 1 11.3 12H4M4 12l1.8 1.8M4 12l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5l2.2-7A2 2 0 0 1 8.1 5h7.8a2 2 0 0 1 1.9 1.5l2.2 7M4 13.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-4.5M4 13.5h4.5a1.5 1.5 0 0 1 1.5 1.5 2 2 0 0 0 4 0 1.5 1.5 0 0 1 1.5-1.5H20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
 /* =====================================================================
@@ -142,9 +448,11 @@ function normTask(v){
     steps: Array.isArray(v.steps) ? v.steps.filter(x => x && typeof x === 'object').slice(0, 50).map(x => ({ t: str(x.t, 200), done: !!x.done })) : [],
     progress: clamp(Math.round(Number(v.progress) || 0), 0, 100),
     done: !!v.done, doneAt: isK(v.doneAt) ? v.doneAt : null,
-    memo: str(v.memo, 5000), logs: {}, hist: {}, created: Number(v.created) || Date.now(), sample: !!v.sample
+    memo: str(v.memo, 5000), logs: {}, hist: {}, created: Number(v.created) || Date.now(), sample: !!v.sample,
+    ...PL.timeFields(v)                        // 저장 형식 3: at(시각), dur(분), rrule(반복), doneOn·skip(회차별 완료·건너뛰기), inbox, updatedAt
   };
   t.due = isK(v.due) && v.due >= t.start ? v.due : t.start;
+  if (t.rrule){ t.done = false; t.doneAt = null; t.steps = []; t.progress = 0; }   // 반복 할 일은 회차마다 따로 완료한다
   if (v.logs && typeof v.logs === 'object') for (const [k, x] of Object.entries(v.logs)) if (isK(k) && typeof x === 'string' && x) t.logs[k] = x.slice(0, 5000);
   if (v.hist && typeof v.hist === 'object') for (const [k, x] of Object.entries(v.hist)) if (isK(k) && Number.isFinite(+x)) t.hist[k] = clamp(+x, 0, 100);
   return t;
@@ -424,15 +732,46 @@ function boot(){
 /* =====================================================================
    7. 계산 — 진척도, 상태, 계획 대비, 반복 기념일
    ===================================================================== */
-const tasksAll = () => S.sample ? [...S.tasks.values(), ...S.smp.tasks] : [...S.tasks.values()];
+/* ---- 반복 할 일 ----
+   규칙(rrule)을 가진 할 일(마스터) 하나만 저장하고, 화면에는 보고 있는 기간의 '회차'로 펼쳐서 보여 준다.
+   회차의 id는 '마스터id@날짜'. 완료(doneOn)와 건너뛰기(skip)는 회차마다 마스터에 날짜로 적어 둔다. */
+const OCC = '@';
+const isOcc = id => typeof id === 'string' && id.includes(OCC);
+const occDate = id => id.slice(id.indexOf(OCC) + 1);
+const baseTasks = () => S.sample ? [...S.tasks.values(), ...S.smp.tasks] : [...S.tasks.values()];
+const masterOf = id => { const m = isOcc(id) ? id.slice(0, id.indexOf(OCC)) : id; return S.tasks.get(m) || (S.sample ? S.smp.tasks.find(t => t.id === m) : undefined); };
+// 펼칠 기간: 오늘·보고 있는 달·고른 날을 모두 덮고 앞뒤로 100일 (최근 8주 그래프까지 들어간다)
+function occRange(){ const a = [S.today, S.cursor, S.sel].sort(); return [addK(a[0], -100), addK(a[2], 100)]; }
+function expandTask(m, from, to){
+  const span = gap(m.start, m.due);
+  return PL.occurrences(m, from, to).filter(d => !m.skip[d]).map(d => {
+    const dn = !!m.doneOn[d];
+    return Object.assign({}, m, { id: m.id + OCC + d, _m: m.id, _ms: m.start, start: d, due: addK(d, span), done: dn, doneAt: dn ? d : null, steps: [], progress: dn ? 100 : 0, hist: {}, logs: {} });
+  });
+}
+// Inbox: 날짜 없이 먼저 적어 둔 할 일 (달력·시간표에는 올리지 않는다)
+const inboxList = () => baseTasks().filter(t => t.inbox).sort((a, b) => (a.done - b.done) || (b.created - a.created));
+const inboxLeft = () => inboxList().filter(t => !t.done).length;
+// 화면에 그릴 할 일: Inbox는 빼고, 반복 할 일은 회차로 펼친다
+function tasksAll(){
+  const base = baseTasks().filter(t => !t.inbox);
+  if (!base.some(t => t.rrule)) return base;
+  const [a, b] = occRange(), out = [];
+  for (const t of base){ if (t.rrule) out.push(...expandTask(t, a, b)); else out.push(t); }
+  return out;
+}
 const eventsAll = () => S.sample ? [...S.events.values(), ...S.smp.events] : [...S.events.values()];
-const findTask = id => S.tasks.get(id) || (S.sample ? S.smp.tasks.find(t => t.id === id) : undefined);
+const findTask = id => {
+  if (isOcc(id)){ const m = masterOf(id), d = occDate(id); return m && m.rrule ? expandTask(m, d, d).find(x => x.start === d) : undefined; }
+  return S.tasks.get(id) || (S.sample ? S.smp.tasks.find(t => t.id === id) : undefined);
+};
 const findEvent = id => S.events.get(id) || (S.sample ? S.smp.events.find(e => e.id === id) : undefined);
 // 진척도: 완료면 100, 세부 단계가 있으면 완료 비율, 없으면 직접 입력한 값
 const pct = t => t.done ? 100 : t.steps.length ? Math.round(t.steps.filter(s => s.done).length / t.steps.length * 100) : t.progress;
 const activeOn = (t, d) => t.start <= d && d <= t.due;
 function stateOf(t){
   if (t.done) return 'done';
+  if (t._m) return 'todo';                      // 반복 회차는 못 한 날이 '지연'으로 쌓이지 않게 한다
   if (t.due < S.today) return 'late';
   return pct(t) > 0 ? 'doing' : 'todo';
 }
@@ -472,6 +811,8 @@ function upcoming(n){
     .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0).slice(0, n);
 }
 const sortTasks = list => list.sort((a, b) => (a.done - b.done) || (PRIO_ORDER[a.prio] - PRIO_ORDER[b.prio]) || (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || (a.created - b.created));
+// 시각 순서 (시각이 없는 할 일은 뒤로)
+const byTime = (a, b) => { const x = a.at || '~', y = b.at || '~'; return x < y ? -1 : x > y ? 1 : 0; };
 const memoOf = d => S.memos.get(d) || (S.sample ? S.smp.memos.get(d) : undefined);
 
 // ---- 루틴 계산 ----
@@ -574,7 +915,8 @@ function schedText(r){
    8. 변경 — 상태를 바꾸고 저장소에 기록
    ===================================================================== */
 function saveTask(t){
-  t.hist[S.today] = pct(t);                    // 오늘 기준 진척도를 기록 (그래프용)
+  t.updatedAt = Date.now();
+  if (!t.rrule && !t.inbox) t.hist[S.today] = pct(t);   // 오늘 기준 진척도를 기록 (그래프용, 반복·Inbox는 빼고)
   if (t.sample) return;                        // 예시는 저장하지 않음
   S.tasks.set(t.id, t);
   persist('t_' + t.id, t);
@@ -689,37 +1031,59 @@ function catByName(name, create){
   }
   return c;
 }
-function resolveMD(m, d){
-  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-  const y = +S.sel.slice(0, 4);
-  let k = `${y}-${pad(m)}-${pad(d)}`;
-  if (!isK(k)) return null;
-  if (k < S.sel) k = `${y + 1}-${pad(m)}-${pad(d)}`;
-  return isK(k) ? k : null;
+// 빠른 추가: "내일 오후 3시 팀 회의 30분 #업무 !! ~12/10", "매주 월·수·금 7시 운동"
+// → 날짜·시각·길이·반복·분류·중요도·목표 일자까지 읽는다 (문장 읽기는 PL.parseQuick, 날짜를 안 적으면 고른 날)
+function quickState(raw){
+  const p = PL.parseQuick(raw, { today: S.today, base: S.sel });
+  const date = p.date || S.sel, due = p.due && p.due >= date ? p.due : date;
+  let cat = S.set.lastCat && catOf(S.set.lastCat) ? S.set.lastCat : (S.set.cats[0]?.id || ''), catNew = '';
+  if (p.cat){ const c = catByName(p.cat, false); if (c) cat = c.id; else { cat = ''; catNew = p.cat; } }
+  const any = !!(p.date || p.due || p.at || p.rrule || p.cat || p.prio);
+  return { title: p.title, at: p.at, dur: p.dur, date, due, cat, catNew, prio: p.prio, rrule: p.rrule, any };
 }
-// 빠른 추가: "보고서 초안 #업무 !! ~12/10" → 분류·중요도·목표 일자까지 읽는다
+const dateWord = d => { const n = gap(S.today, d); return n === 0 ? '오늘' : n === 1 ? '내일' : n === 2 ? '모레' : n === -1 ? '어제' : mdw(d); };
+const QA_HINT = '예: 내일 오후 3시 팀 회의 30분 #업무 !! · 매주 월·수·금 7시 운동 · 보고서 초안 ~12/10';
+// 입력하는 동안 '이렇게 추가돼요' 한 줄 (글자는 모두 esc)
+function quickPreview(raw){
+  if (!raw.trim()) return esc(QA_HINT);
+  const st = quickState(raw), c = catOf(st.cat);
+  const bits = [st.rrule ? PL.describeRrule(st.rrule, st.date) : dateWord(st.date) + (st.due !== st.date ? ` ~ ${md(st.due)}` : '')];
+  if (st.at) bits.push(`${st.at}–${PL.endClock(st.at, st.dur)}`);
+  bits.push(st.catNew ? `새 분류 ‘${st.catNew}’` : c ? c.name : '분류 없음');
+  if (st.prio) bits.push(`중요도 ${PRIO[st.prio]}`);
+  return `이렇게 추가돼요: <b>${esc(st.title || '(제목을 적어 주세요)')}</b> · ${esc(bits.join(' · '))}`;
+}
 function quickAdd(raw){
-  let title = raw.trim();
-  if (!title) return false;
-  let cat = S.set.lastCat && catOf(S.set.lastCat) ? S.set.lastCat : (S.set.cats[0]?.id || '');
-  let prio = '', due = null;
-  const parsed = [];
-  title = title.replace(/(^|\s)#(\S+)/g, (_, sp, name) => { const c = catByName(name, true); if (c){ cat = c.id; parsed.push('분류 ' + c.name); } return sp; });
-  title = title.replace(/(^|\s)(!{1,3})(?=\s|$)/g, (_, sp, ex) => { prio = ['l', 'm', 'h'][ex.length - 1]; parsed.push('중요도 ' + PRIO[prio]); return sp; });
-  title = title.replace(/(^|\s)~(?:(\d{1,2})\/(\d{1,2})|\+(\d{1,3}))(?=\s|$)/g, (_, sp, mm, dd, plus) => {
-    const k = plus ? addK(S.sel, +plus) : resolveMD(+mm, +dd);
-    if (k){ due = k; parsed.push('목표 ' + md(k)); }
-    return sp;
-  });
-  title = title.replace(/\s+/g, ' ').trim() || '새 할 일';
-  const t = normTask({ id: uid(), title, cat, prio, start: S.sel, due: due || S.sel, created: Date.now() });
+  if (!raw.trim()) return false;
+  const st = quickState(raw);
+  if (!st.title){ toast('무엇을 할지 함께 적어 주세요.'); return false; }
+  const cat = st.catNew ? catByName(st.catNew, true).id : st.cat;
+  const t = normTask({ id: uid(), title: st.title, cat, prio: st.prio, start: st.date, due: st.due, at: st.at, dur: st.dur, rrule: st.rrule, created: Date.now() });
   markReal();
-  if (cat !== S.set.lastCat){ S.set.lastCat = cat; saveSet(); }
+  if (cat && cat !== S.set.lastCat){ S.set.lastCat = cat; saveSet(); }
   saveTask(t);
-  if (parsed.length) toast(`추가했어요: ${parsed.join(', ')}`);
+  const here = t.rrule ? PL.occurrences(t, S.sel, S.sel).length > 0 : activeOn(t, S.sel);
+  if (st.any || !here){
+    const where = t.rrule ? PL.describeRrule(t.rrule, t.start) : dateWord(t.start);
+    toast(`추가했어요: ${where}${t.at ? ' ' + t.at : ''} ${t.title}`, here ? '' : '그날 보기', here ? null : () => select(t.start, false, false));
+  }
   return true;
 }
+// '자세히'를 누르면 빠른 추가 칸에서 읽은 값을 가지고 할 일 창으로
+function quickPre(raw){
+  const st = quickState(raw);
+  return { title: st.title, start: st.date, due: st.due, cat: st.cat, catNew: st.catNew, prio: st.prio, at: st.at, dur: st.dur, rrule: st.rrule };
+}
 function toggleDone(id){
+  if (isOcc(id)){                              // 반복 회차: 그 날짜만 완료/취소
+    const m = masterOf(id), d = occDate(id);
+    if (!m) return;
+    if (m.doneOn[d]) delete m.doneOn[d]; else m.doneOn[d] = true;
+    saveTask(m);
+    render(true);
+    if (m.doneOn[d]) toast(`‘${m.title}’ ${md(d)} 완료!`, '되돌리기', () => toggleDone(id));
+    return;
+  }
   const t = findTask(id);
   if (!t) return;
   t.done = !t.done;
@@ -734,6 +1098,7 @@ function toggleDone(id){
   if (t.done) toast(`‘${t.title}’ 완료!`, '되돌리기', () => toggleDone(id));
 }
 function toggleStep(id, i){
+  if (isOcc(id)) return;                      // 반복 회차는 단계·진척도·날짜 이동이 없다
   const t = findTask(id);
   if (!t || !t.steps[i]) return;
   t.steps[i].done = !t.steps[i].done;
@@ -744,6 +1109,7 @@ function toggleStep(id, i){
   render(true);
 }
 function addStep(id, text){
+  if (isOcc(id)) return;                      // 반복 회차는 단계·진척도·날짜 이동이 없다
   const t = findTask(id), v = text.trim();
   if (!t || !v) return;
   if (t.steps.length >= 50){ toast('세부 단계는 50개까지 만들 수 있어요.'); return; }
@@ -754,6 +1120,7 @@ function addStep(id, text){
   $('#stepAdd')?.focus();
 }
 function delStep(id, i){
+  if (isOcc(id)) return;                      // 반복 회차는 단계·진척도·날짜 이동이 없다
   const t = findTask(id);
   if (!t || !t.steps[i]) return;
   t.steps.splice(i, 1);
@@ -761,6 +1128,7 @@ function delStep(id, i){
   render(true);
 }
 function setProgress(id, v){
+  if (isOcc(id)) return;                      // 반복 회차는 단계·진척도·날짜 이동이 없다
   const t = findTask(id);
   if (!t) return;
   t.progress = clamp(v, 0, 100);
@@ -770,6 +1138,7 @@ function setProgress(id, v){
   render(true);
 }
 function shiftTask(id, startK, dueK, msg){
+  if (isOcc(id)) return;                      // 반복 회차는 단계·진척도·날짜 이동이 없다
   const t = findTask(id);
   if (!t) return;
   const prev = { start: t.start, due: t.due };
@@ -785,17 +1154,37 @@ function shiftTask(id, startK, dueK, msg){
   });
 }
 function delTask(id){
-  const t = findTask(id);
+  const t = isOcc(id) ? masterOf(id) : findTask(id);   // 반복 회차에서 지우면 반복 전체(마스터)를 지운다
   if (!t) return;
   const copy = clone(t);
   removeTask(t);
-  if (S.open === id) S.open = null;
+  if (S.open === id || (S.open && isOcc(S.open) && !masterOf(S.open))) S.open = null;
   render(true);
-  toast(`‘${t.title}’ 삭제했어요.`, '되돌리기', () => {
+  toast(t.rrule ? `반복 할 일 ‘${t.title}’을 모두 삭제했어요.` : `‘${t.title}’ 삭제했어요.`, '되돌리기', () => {
     const r = normTask(copy);
     if (r.sample){ if (S.sample) S.smp.tasks.push(r); } else saveTask(r);
     render(true);
   });
+}
+// 반복 할 일의 한 회차만 건너뛰기 (그 날짜를 skip에 적는다)
+function skipOcc(id){
+  const m = masterOf(id), d = occDate(id);
+  if (!m || !isOcc(id)) return;
+  m.skip[d] = true;
+  delete m.doneOn[d];
+  saveTask(m);
+  if (S.open === id) S.open = null;
+  render(true);
+  toast(`${mdw(d)} 한 번만 건너뛰었어요.`, '되돌리기', () => { delete m.skip[d]; saveTask(m); render(true); });
+}
+// Inbox → 날짜를 정해 달력으로 올린다
+function scheduleInbox(id, d){
+  const t = findTask(id);
+  if (!t || !t.inbox || !isK(d)) return;
+  t.inbox = false; t.start = t.due = d;
+  saveTask(t);
+  render(true);
+  toast(`${dateWord(d)}(${md(d)})로 옮겼어요: ${t.title}`, '그날 보기', () => { closeInbox(); S.open = t.id; select(d, true, true); });
 }
 function delEvent(id){
   const e = findEvent(id);
@@ -828,14 +1217,20 @@ function makeSamples(){
     mk({ id: 's1', title: '분기 보고서 초안 작성', cat: 'work', prio: 'h', start: a(-2), due: a(5),
       steps: st(['지난 분기 자료 모으기', '목차 잡기', '본문 쓰기', '그래프 정리', '팀 검토 요청'], 2), memo: '분량은 5쪽 이내로.',
       logs: { [a(-2)]: '부서별 실적 자료를 모았다.', [a(-1)]: '목차를 확정했다. 그래프는 내일 오전에 정리하기로.' }, hist: { [a(-2)]: 20, [a(-1)]: 40 } }),
-    mk({ id: 's2', title: '온라인 강의 3강 듣기', cat: 'study', prio: 'm', start: a(-1), due: a(2), progress: 35,
+    mk({ id: 's2', title: '온라인 강의 3강 듣기', cat: 'study', prio: 'm', start: a(-1), due: a(2), progress: 35, at: '14:00', dur: 90,
       logs: { [a(-1)]: '1강을 듣고 요점을 노트에 정리했다.' }, hist: { [a(-1)]: 35 } }),
     mk({ id: 's3', title: '주 3회 운동하기', cat: 'health', start: ws, due: addK(ws, 6), steps: st(['1회차', '2회차', '3회차'], 1), hist: { [a(-1)]: 33 } }),
     mk({ id: 's4', title: '거래처 자료 정리', cat: 'work', prio: 'm', start: a(-5), due: a(-1), progress: 70, hist: { [a(-4)]: 40, [a(-1)]: 70 } }),
     mk({ id: 's5', title: '책 한 권 읽기', cat: 'life', prio: 'l', start: a(3), due: a(13) }),
     mk({ id: 's6', title: '사진 백업하기', cat: 'life', start: a(-3), due: a(-2), done: true, doneAt: a(-2), hist: { [a(-2)]: 100 } }),
     mk({ id: 's7', title: '회의 자료 준비', cat: 'work', start: a(-1), due: a(-1), done: true, doneAt: a(-1), hist: { [a(-1)]: 100 } }),
-    mk({ id: 's8', title: '회의록 공유', cat: 'work', start: T, due: T })
+    mk({ id: 's8', title: '회의록 공유', cat: 'work', start: T, due: T }),
+    // 시간을 정한 할 일 (하루 화면의 시간표에 놓인다), 반복 할 일, Inbox
+    mk({ id: 's9', title: '팀 회의', cat: 'work', prio: 'm', start: T, due: T, at: '10:00', dur: 60 }),
+    mk({ id: 's10', title: '치과 예약', cat: 'health', start: T, due: T, at: '17:30', dur: 45 }),
+    mk({ id: 's11', title: '저녁 약속', cat: 'life', start: T, due: T, at: '19:00', dur: 120 }),
+    mk({ id: 's12', title: '주간 정리', cat: 'life', start: a(-14), due: a(-14), rrule: PL.buildRrule({ freq: 'WEEKLY', byday: [wdOf(T)] }), doneOn: { [a(-14)]: true, [a(-7)]: true } }),
+    mk({ id: 's13', title: '여권 사진 찍기', cat: 'life', start: T, due: T, inbox: true })
   ];
   // 지난 7주 기록 (주간 '마감 달성률' 그래프용): [마감 수, 기한 안에 끝낸 수]
   const pattern = [[3, 2], [2, 1], [4, 3], [3, 3], [2, 1], [4, 3], [3, 2]];
@@ -939,7 +1334,7 @@ function renderMonth(){
     // 순서: 안 끝난 일 → 중요도 높은 일 → 먼저 시작하는 일 → 긴 일 (자리가 모자라면 뒤쪽이 +N으로 숨음)
     const segs = ts.filter(t => t.start <= we && t.due >= ws)
       .map(t => ({ t, s: t.start < ws ? ws : t.start, e: t.due > we ? we : t.due }))
-      .sort((a, b) => (a.t.done - b.t.done) || (PRIO_ORDER[a.t.prio] - PRIO_ORDER[b.t.prio]) || (a.s < b.s ? -1 : a.s > b.s ? 1 : 0) || (gap(b.s, b.e) - gap(a.s, a.e)));
+      .sort((a, b) => (a.t.done - b.t.done) || (PRIO_ORDER[a.t.prio] - PRIO_ORDER[b.t.prio]) || (a.s < b.s ? -1 : a.s > b.s ? 1 : 0) || (gap(b.s, b.e) - gap(a.s, a.e)) || byTime(a.t, b.t));
     const lanes = [];                                   // lanes[i] = 그 줄에 이미 놓인 [시작, 끝] 목록
     for (const sg of segs){
       let i = lanes.findIndex(lane => lane.every(([s, e]) => sg.e < s || sg.s > e));
@@ -963,7 +1358,8 @@ function renderMonth(){
       if (sg.lane >= MAXL) continue;
       const t = sg.t, span = gap(sg.s, sg.e) + 1;
       const cls = ['bar', t.start < ws && 'cl', t.due > we && 'cr', t.done && 'done', stateOf(t) === 'late' && 'late', S.open === t.id && 'open'].filter(Boolean).join(' ');
-      h += `<div class="${cls}" style="grid-column:${gap(ws, sg.s) + 2} / span ${span};grid-row:${sg.lane + 2};--cc:${catVar(catOf(t.cat))}" draggable="${compact ? 'false' : 'true'}" data-act="bar" data-id="${esc(t.id)}" data-s="${sg.s}" data-span="${span}" title="${esc(t.title)} (${md(t.start)}–${md(t.due)}, 진척도 ${pct(t)}%)">${esc(t.title)}</div>`;
+      const tip = `${t.title} (${t.start === t.due ? md(t.start) : `${md(t.start)}–${md(t.due)}`}${t.at ? ` ${t.at}–${PL.endClock(t.at, t.dur)}` : ''}, ${t._m ? `${PL.describeRrule(t.rrule, t._ms)} 반복${t.done ? ', 완료' : ''}` : `진척도 ${pct(t)}%`})`;
+      h += `<div class="${cls}" style="grid-column:${gap(ws, sg.s) + 2} / span ${span};grid-row:${sg.lane + 2};--cc:${catVar(catOf(t.cat))}" draggable="${compact || t._m ? 'false' : 'true'}" data-act="bar" data-id="${esc(t.id)}" data-s="${sg.s}" data-span="${span}" title="${esc(tip)}">${t.at && span === 1 && !compact ? `<span class="bt">${t.at}</span>` : ''}${esc(t.title)}</div>`;
     }
     for (let i = 0; i < 7; i++){
       const d = addK(ws, i);
@@ -1001,8 +1397,12 @@ function renderWeek(){
   const days = Array.from({ length: 7 }, (_, i) => addK(ws, i));
   const ref = T < ws ? null : (T > we ? we : T);        // 계획 대비를 따질 기준일 (미래 주는 없음)
   const all = tasksAll();
-  const wt = all.filter(t => t.start <= we && t.due >= ws)
-    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0) || (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  const wtAll = all.filter(t => t.start <= we && t.due >= ws)
+    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0) || (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || byTime(a, b));
+  // 진척도·마감·지연 통계는 반복 회차를 빼고 센다 (회차는 했다/안 했다뿐이라 평균을 흐린다)
+  const wt = wtAll.filter(t => !t._m);
+  const reps = new Map();                               // 반복 할 일: 마스터마다 이번 주 회차를 한 줄에
+  for (const t of wtAll) if (t._m){ if (!reps.has(t._m)) reps.set(t._m, []); reps.get(t._m).push(t); }
   const now = t => !ref || ref === T ? pct(t) : pctAt(t, ref);
   const avg = wt.length ? Math.round(wt.reduce((s, t) => s + now(t), 0) / wt.length) : 0;
   const delta = ref && wt.length ? Math.round(wt.reduce((s, t) => s + now(t) - pctAt(t, addK(ws, -1)), 0) / wt.length) : null;
@@ -1028,7 +1428,16 @@ function renderWeek(){
       + `<button class="tln" data-act="topen" data-id="${esc(t.id)}" data-d="${clampK(T, s, e)}">${prioIcon(t.prio)}<span>${esc(t.title)}</span></button>`
       + `<div class="tlb ${t.start < ws ? 'cl' : ''} ${t.due > we ? 'cr' : ''}" style="grid-column:${gap(ws, s) + 2} / span ${gap(s, e) + 1};--cc:${catVar(catOf(t.cat))}" title="${esc(t.title)} (${md(t.start)}–${md(t.due)}, 진척도 ${p}%)"><i style="width:${p}%"></i><span>${p}%</span></div></div>`;
   }).join('');
-  if (!wt.length) tl += `<p class="empty">이번 주에 걸친 할 일이 없어요. 날짜를 눌러 할 일을 추가해 보세요.</p>`;
+  tl += [...reps.values()].map(list => {
+    const m = list[0], go = list.find(t => !t.done && t.start >= T) || list[list.length - 1], cv = catVar(catOf(m.cat));
+    const segs = list.map(t => {
+      const s = t.start < ws ? ws : t.start, e = t.due > we ? we : t.due, lab = `${m.title} ${mdw(t.start)}${t.at ? ' ' + t.at : ''} ${t.done ? '완료' : '할 차례'}`;
+      return `<div class="tlb occ${t.done ? ' dn' : ''}${t.start < ws ? ' cl' : ''}${t.due > we ? ' cr' : ''}" style="grid-column:${gap(ws, s) + 2} / span ${gap(s, e) + 1};--cc:${cv}" role="img" aria-label="${esc(lab)}" title="${esc(lab)}">${t.done ? IC.check : ''}</div>`;
+    }).join('');
+    return `<div class="tlr rep">${days.map((_, i) => `<i class="tc" style="grid-column:${i + 2}"></i>`).join('')}${tcol >= 0 ? `<i class="tdy" style="grid-column:${tcol + 2}"></i>` : ''}`
+      + `<button class="tln" data-act="topen" data-id="${esc(go.id)}" data-d="${go.start}"><span class="rp" aria-hidden="true">${IC.repeat}</span><span>${esc(m.title)}</span></button>${segs}</div>`;
+  }).join('');
+  if (!wtAll.length) tl += `<p class="empty">이번 주에 걸친 할 일이 없어요. 날짜를 눌러 할 일을 추가해 보세요.</p>`;
 
   // ② 할 일별 진척도 (계획 대비)
   const prog = wt.map(t => {
@@ -1051,7 +1460,7 @@ function renderWeek(){
   const dayData = days.map(d => { const v = all.filter(t => t.done && t.doneAt === d).length; return { v, label: WD[wdOf(d)], today: d === T, tip: `${mdw(d)} 완료 ${v}개` }; });
   const trend = Array.from({ length: 8 }, (_, i) => {
     const a = addK(ws, -7 * (7 - i)), b = addK(a, 6), lim = b < T ? b : T;
-    const due = all.filter(t => t.due >= a && t.due <= lim);
+    const due = all.filter(t => !t._m && t.due >= a && t.due <= lim);
     const ok = due.filter(t => t.done && t.doneAt && t.doneAt <= t.due).length;
     const v = due.length ? Math.round(ok / due.length * 100) : null;
     return { v, label: md(a), tip: v === null ? `${md(a)}–${md(b)} 주: 마감 없음` : `${md(a)}–${md(b)} 주: 마감 ${due.length}개 중 ${ok}개를 기한 안에 (${v}%)` };
@@ -1061,7 +1470,7 @@ function renderWeek(){
   const spread = days.map(d => {
     const items = evOn(d).map(e => `<li><span class="tape" style="--tc:${evColor(e)}">${esc(e.title)}</span></li>`);
     for (const t of all){
-      if (t.due === d && !t.done) items.push(`<li class="sdue"><em>마감</em>${esc(t.title)}</li>`);
+      if (t.due === d && !t.done && !t._m) items.push(`<li class="sdue"><em>마감</em>${esc(t.title)}</li>`);
       if (t.done && t.doneAt === d) items.push(`<li class="sdid">${IC.check}<span>${esc(t.title)}</span></li>`);
       if (t.logs[d]) items.push(`<li><b>${esc(t.title)}</b><p>${esc(t.logs[d])}</p></li>`);
     }
@@ -1248,8 +1657,10 @@ function renderDay(force){
     h += `<div class="banner"><p>이 기기에만 저장되고 있어요. 휴대폰을 바꾸거나 브라우저 기록을 지우면 사라질 수 있으니 백업 파일을 받아 두세요. 마지막 백업: ${S.set.lastBackup ? mdw(S.set.lastBackup) : '없음'}</p><button class="btn sm" data-act="backup">지금 백업</button></div>`;
 
   // 한눈에: 이 날의 할 일·루틴·밀린 할 일·가까운 D-day 수와 그 묶음으로 바로 가기
-  const list = sortTasks(tasksAll().filter(t => activeOn(t, d)));
-  const late = d === T ? sortTasks(tasksAll().filter(t => !t.done && t.due < T)) : [];
+  const list = tasksAll().filter(t => activeOn(t, d)).sort(dayOrder);
+  const timed = list.filter(t => t.at);
+  const late = d === T ? sortTasks(tasksAll().filter(t => !t.done && t.due < T && !t._m)) : [];
+  const ib = inboxLeft();
   const lt = dayLight(d), up = upcoming(5), nx = d === T ? up[0] : null;
   h += `<nav class="glance" aria-label="이 날 한눈에">
     <button data-act="jump" data-to="secTask"><b>${list.filter(t => t.done).length}/${list.length}</b><span>할 일</span></button>
@@ -1263,10 +1674,14 @@ function renderDay(force){
 
   h += routineBlock(d);
 
-  h += `<section class="sec" id="secTask"><h3>할 일 <span class="cnt">${list.filter(t => t.done).length}/${list.length} 완료</span></h3>
-    <div class="qa"><input id="qa" autocomplete="off" enterkeyhint="done" placeholder="할 일 적고 Enter" aria-label="할 일 빠르게 추가"><button class="btn" data-act="new">자세히</button></div>
-    <p class="hint">#분류 !중요도(! ~ !!!) ~목표일 을 함께 적을 수 있어요. 예: 보고서 초안 #업무 !! ~12/10</p>
-    ${list.length ? `<div class="tl">${list.map(t => taskRow(t, d)).join('')}</div>` : '<p class="empty">이 날 할 일이 없어요. 위 칸에 적고 Enter를 누르면 바로 추가돼요.</p>'}</section>`;
+  // 할 일: 빠른 추가 칸 → 시간을 정한 할 일은 시간표에, 나머지는 아래 목록에 (같은 할 일을 두 번 보여 주지 않는다)
+  // 시간표의 블록을 누르면 시간표 바로 아래에 그 할 일의 자세한 내용(단계·진척도·작업 기록)이 펼쳐진다
+  const untimed = list.filter(t => !t.at), openTimed = timed.find(t => t.id === S.open);
+  h += `<section class="sec" id="secTask"><h3>할 일 <span class="cnt">${list.filter(t => t.done).length}/${list.length} 완료</span><button class="link ibtn" data-act="inbox">${IC.inbox}Inbox${ib ? ` <b class="nb">${ib}</b>` : ''}</button></h3>
+    <div class="qa"><input id="qa" autocomplete="off" enterkeyhint="done" placeholder="할 일 적고 Enter" aria-label="할 일 빠르게 추가" aria-describedby="qaP"><button class="btn" data-act="new">자세히</button></div>
+    <p class="hint" id="qaP">${esc(QA_HINT)}</p>
+    ${timed.length ? timelineHtml(d, timed) + (openTimed ? `<div class="tl tlsel">${taskRow(openTimed, d)}</div>` : '') : ''}
+    ${untimed.length ? `${timed.length ? '<p class="tlsub">시간을 정하지 않은 할 일</p>' : ''}<div class="tl">${untimed.map(t => taskRow(t, d)).join('')}</div>` : timed.length ? '' : '<p class="empty">이 날 할 일이 없어요. 위 칸에 적고 Enter를 누르면 바로 추가돼요.</p>'}</section>`;
 
   if (late.length) h += `<section class="sec" id="secLate"><h3>밀린 할 일 <span class="cnt late">${late.length}개</span></h3><div class="tl">${late.map(t => taskRow(t, d)).join('')}</div></section>`;
   // 하루 메모 + 기분 (마이루틴의 기분 기록)
@@ -1279,6 +1694,36 @@ function renderDay(force){
     return `<li><button data-act="sel" data-d="${x.d}"><span class="dd">${n === 0 ? 'D-day' : 'D-' + n}</span><span class="tape" style="--tc:${evColor(x.e)}">${esc(x.e.title)}</span><span class="muted">${mdw(x.d)}</span></button></li>`;
   }).join('')}</ul>` : '<p class="empty">기념일, 시험, 마감처럼 꼭 기억할 날을 추가하면 남은 날을 세어 드려요.</p>'}</section>`;
   $day.innerHTML = h;
+}
+// 시간표: 시간을 정한 할 일을 시각대로 놓는다 (겹치면 나란히). 블록은 15분 단위로 끌어 옮기고, 아래 손잡이로 길이를 바꾼다
+const TL_H = 56;                                   // 시간표에서 한 시간의 높이(px)
+const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+function timelineHtml(d, timed){
+  const T = S.today, isT = d === T, now = nowMin();
+  const items = timed.map(t => { const s = PL.clockToMin(t.at); return { t, s, e: Math.min(s + (t.dur || 60), 1440) }; });
+  let h0 = Math.max(0, Math.floor(Math.min(...items.map(i => i.s)) / 60) - 1);
+  let h1 = Math.min(24, Math.ceil(Math.max(...items.map(i => i.e)) / 60) + 1);
+  if (h1 - h0 < 6){ h1 = Math.min(24, h0 + 6); h0 = Math.max(0, h1 - 6); }
+  if (isT && now >= h0 * 60 - 60 && now <= h1 * 60 + 60){ h0 = Math.min(h0, Math.floor(now / 60)); h1 = Math.max(h1, Math.min(24, Math.ceil(now / 60))); }
+  const lay = PL.layoutBlocks(items.map(i => ({ id: i.t.id, s: i.s, e: i.e })), 30);
+  let g = '';
+  for (let k = h0; k <= h1; k++){
+    const y = (k - h0) * TL_H;
+    g += `<div class="hlx" style="top:${y}px"></div><span class="hxl" style="top:${y}px">${pad(k % 24)}:00</span>`;
+    if (k < h1) g += `<div class="hlx half" style="top:${y + TL_H / 2}px"></div>`;
+  }
+  for (const { t, s, e } of items){
+    const L = lay.get(t.id) || { col: 0, cols: 1 }, id = esc(t.id), open = S.open === t.id;
+    const top = (s - h0 * 60) / 60 * TL_H + 1, hgt = Math.max((e - s) / 60 * TL_H, 30) - 2;
+    const late = !t.done && (t.due < T || (isT && e <= now)), short = hgt < 46, p = pct(t);
+    g += `<div class="tb${t.done ? ' done' : ''}${late ? ' late' : ''}${short ? ' short' : ''}${open ? ' open' : ''}" data-id="${id}" data-s="${s}" data-dur="${e - s}" style="--cc:${catVar(catOf(t.cat))};--col:${L.col};--cols:${L.cols};top:${top}px;height:${hgt}px">`
+      + `<button class="tk" role="checkbox" aria-checked="${t.done}" data-act="chk" data-id="${id}" aria-label="${esc(t.title)} 완료">${IC.check}</button>`
+      + `<button class="tbb" data-act="tlopen" data-id="${id}" aria-expanded="${open}"><span class="tbt">${t._m ? `<span class="rp" aria-hidden="true">${IC.repeat}</span>` : ''}${esc(t.title)}</span><span class="tbm">${timeTxt(t)}${late ? ' · <b class="tbg">지남</b>' : ''}</span>${!short && !t._m && p > 0 && !t.done ? `<span class="tbp"><i style="width:${p}%"></i></span>` : ''}</button>`
+      + `<span class="tbr" aria-hidden="true" title="끌어서 길이 바꾸기"></span></div>`;
+  }
+  if (isT && now >= h0 * 60 && now <= h1 * 60) g += `<div class="nowl" style="top:${(now - h0 * 60) / 60 * TL_H}px"><span class="nowt">${PL.fmtClock(now)}</span></div>`;
+  const tip = isPhone() ? '블록을 꾹 누른 채 끌면 시간이 옮겨지고, 아래 손잡이를 끌면 길이가 바뀌어요.' : '블록을 끌면 시간이 옮겨지고, 아래 가장자리를 끌면 길이가 바뀌어요. 키보드: Alt+↑↓ 옮기기, Alt+Shift+↑↓ 길이.';
+  return `<div class="tlwrap"><p class="hint tlhint">${tip}</p><div class="tlg2" role="group" aria-label="${+d.slice(5, 7)}월 ${+d.slice(8)}일 시간표" data-h0="${h0}" data-h1="${h1}" style="height:${(h1 - h0) * TL_H}px">${g}</div></div>`;
 }
 // 그 날의 루틴 묶음: 아침·오후·저녁·언제든으로 나눠 도장 찍기 (하루 페이지와 휴대폰 루틴 화면에서 함께 씀)
 function routineBlock(d, title){
@@ -1310,22 +1755,43 @@ function routineRow(r, d){
     <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}메모, 고치기">${IC.more}</button></div>
   </div>`;
 }
+// 하루 목록의 순서: 안 끝난 일 먼저 → 시각이 있는 일은 시각 순 → 나머지는 중요도·목표 일자 순
+const dayOrder = (a, b) => (a.done - b.done) || (!!b.at - !!a.at) || byTime(a, b) || (PRIO_ORDER[a.prio] - PRIO_ORDER[b.prio]) || (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || (a.created - b.created);
+const timeTxt = t => t.at ? `${t.at}–${PL.endClock(t.at, t.dur)}` : '';
 function taskRow(t, d){
   const p = pct(t), st = stateOf(t), cat = catOf(t.cat), open = S.open === t.id, left = gap(S.today, t.due);
   const dueTxt = t.done ? '완료' : left === 0 ? '오늘 마감' : left > 0 ? `D-${left}` : `${-left}일 지남`;
   const sd = t.steps.filter(s => s.done).length;
-  return `<div class="trow ${st} ${open ? 'open' : ''}">
+  const tm = t.at ? `<span class="tmt">${IC.clock}${timeTxt(t)}</span>` : '';
+  // 반복 할 일의 회차: 진척도 막대 대신 '반복 규칙'과 완료 여부만
+  const meta = t._m
+    ? `<span class="cat" style="--cc:${catVar(cat)}">${esc(cat ? cat.name : '분류 없음')}</span>${tm}<span class="rpt">${IC.repeat}${esc(PL.describeRrule(t.rrule, t._ms))}</span><span class="due ${t.done ? 'done' : ''}">${t.done ? '완료' : '할 차례'}</span>`
+    : `<span class="cat" style="--cc:${catVar(cat)}">${esc(cat ? cat.name : '분류 없음')}</span>${tm}<span>${md(t.start)}${t.start !== t.due ? '–' + md(t.due) : ''}</span><span class="due ${st}">${dueTxt}</span>${t.steps.length ? `<span>단계 ${sd}/${t.steps.length}</span>` : ''}<span>${STATE_TXT[st]}</span>`;
+  return `<div class="trow ${st} ${open ? 'open' : ''}${t._m ? ' occ' : ''}">
     <button class="chk" role="checkbox" aria-checked="${t.done}" data-act="chk" data-id="${esc(t.id)}" aria-label="${esc(t.title)} 완료">${IC.check}</button>
     <button class="tmain" data-act="open" data-id="${esc(t.id)}" aria-expanded="${open}">
       <span class="tt">${prioIcon(t.prio)}<span>${esc(t.title)}</span>${t.sample ? '<span class="smp">예시</span>' : ''}</span>
-      <span class="meta"><span class="cat" style="--cc:${catVar(cat)}">${esc(cat ? cat.name : '분류 없음')}</span><span>${md(t.start)}${t.start !== t.due ? '–' + md(t.due) : ''}</span><span class="due ${st}">${dueTxt}</span>${t.steps.length ? `<span>단계 ${sd}/${t.steps.length}</span>` : ''}<span>${STATE_TXT[st]}</span></span>
-      <span class="prog"><span class="pb"><i style="width:${p}%;--cc:${catVar(cat)}"></i></span><b>${p}%</b></span>
+      <span class="meta">${meta}</span>
+      ${t._m ? '' : `<span class="prog"><span class="pb"><i style="width:${p}%;--cc:${catVar(cat)}"></i></span><b>${p}%</b></span>`}
     </button>
     ${open ? taskDetail(t, d) : ''}
   </div>`;
 }
 function taskDetail(t, d){
   const id = esc(t.id);
+  if (t._m){                                  // 반복 할 일의 한 회차: 단계·진척도 없이 완료·건너뛰기·수정만
+    const m = masterOf(t.id);
+    return `<div class="tdet">
+    <p class="rpl">${IC.repeat}<span>${esc(PL.describeRrule(t.rrule, t._ms))} 반복${t.at ? ` · ${timeTxt(t)}` : ''}</span></p>
+    ${t.memo ? `<p class="tmemo">${esc(t.memo)}</p>` : ''}
+    <div class="tact">
+      <button class="btn sm primary" data-act="chk" data-id="${id}">${t.done ? '완료 취소' : '이번 회차 완료'}</button>
+      <button class="btn sm" data-act="skip" data-id="${id}">이번 한 번 건너뛰기</button>
+      <button class="btn sm" data-act="edit" data-id="${id}">반복 전체 수정</button>
+      <button class="btn sm danger" data-act="del" data-id="${id}">${m && m.sample ? '삭제' : '반복 모두 삭제'}</button>
+    </div>
+  </div>`;
+  }
   const past = Object.keys(t.logs).filter(k => k !== d).sort().reverse();
   const logDay = activeOn(t, d) ? d : (S.today <= t.due ? S.today : t.due);
   return `<div class="tdet">
@@ -1355,6 +1821,7 @@ function render(force){
   renderHeader();
   renderBoard();
   renderDay(force);
+  if ($('#idlg').open) renderInbox();
   syncHistory();
 }
 function renderBoard(){
@@ -1421,18 +1888,85 @@ function fillCats(sel, cur, allowNew = true){
   sel.innerHTML = S.set.cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + '<option value="">분류 없음</option>' + (allowNew ? '<option value="__new">새 분류 만들기</option>' : '');
   sel.value = S.set.cats.some(c => c.id === cur) ? cur : '';
 }
-function openTaskDlg(id){
-  const t = id ? findTask(id) : null;
+// ---- 할 일 창의 '시간' 칸 ----
+const DURS = [15, 30, 45, 60, 90, 120, 180];
+function fillDurs(cur){
+  const list = DURS.includes(cur) || !cur ? DURS : [...DURS, cur].sort((a, b) => a - b);
+  $('#fDurs').innerHTML = '<legend>걸리는 시간</legend>' + list.map(v => `<label><input type="radio" name="fDur" value="${v}" ${v === (cur || 60) ? 'checked' : ''}><span>${PL.fmtDur(v)}</span></label>`).join('');
+}
+function showEnd(){
+  const at = $('#fAt').value, dur = +($('input[name=fDur]:checked') || { value: 60 }).value;
+  $('#fEnd').textContent = $('#fTimed').checked && PL.clockToMin(at) !== null ? `${at}부터 ${PL.endClock(at, dur)}까지` : '';
+}
+function setTimed(on){ $('#fTimed').checked = on; $('#fTimeBox').hidden = !on; showEnd(); }
+// ---- 할 일 창의 '반복' 칸 ----
+const REP_UNIT = { DAILY: '일', WEEKLY: '주', MONTHLY: '개월', YEARLY: '년' };
+function repState(){
+  const freq = $('#fRep').value;
+  if (!freq) return '';
+  const n = clamp(Math.round(+$('#fRepN').value) || 1, 1, 99);
+  const byday = $$('input[name=fRepD]:checked').map(x => +x.value);
+  return PL.buildRrule({ freq, interval: n, byday: freq === 'WEEKLY' ? byday : [], until: $('#fRepEnd').checked ? $('#fUntil').value : '' });
+}
+function showRep(){
+  const freq = $('#fRep').value;
+  $('#fRepMore').hidden = !freq;
+  $('#fRepU').textContent = REP_UNIT[freq] || '';
+  $('#fRepDaysBox').hidden = freq !== 'WEEKLY';
+  $('#fUntil').hidden = !$('#fRepEnd').checked;
+  $('#fStepsL').hidden = !!freq && !$('#fInbox').checked;
+  const r = repState(), st = $('#fStart').value;
+  $('#fRepTxt').textContent = r ? `${PL.describeRrule(r, isK(st) ? st : S.sel)} 반복돼요. 첫 회차는 시작일이고, 회차마다 따로 완료해요.` : '';
+}
+function fillRep(rrule){
+  const o = PL.parseRrule(rrule);
+  $('#fRep').value = o ? o.freq : '';
+  $('#fRepN').value = o ? o.interval : 1;
+  for (const c of $$('input[name=fRepD]')) c.checked = !!o && o.byday.includes(+c.value);
+  $('#fRepEnd').checked = !!(o && o.until);
+  $('#fUntil').value = o && o.until ? o.until : '';
+  showRep();
+}
+$('#fRepDays').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(i => `<label><input type="checkbox" name="fRepD" value="${i}"><span>${WD[i]}</span></label>`).join('');
+$('#fRep').addEventListener('change', () => {
+  if ($('#fRep').value === 'WEEKLY' && !$$('input[name=fRepD]:checked').length){
+    const st = $('#fStart').value, c = $(`input[name=fRepD][value="${isK(st) ? wdOf(st) : wdOf(S.sel)}"]`);
+    if (c) c.checked = true;
+  }
+  showRep();
+});
+$('#fRepEnd').addEventListener('change', () => { if ($('#fRepEnd').checked && !$('#fUntil').value) $('#fUntil').value = addK($('#fStart').value || S.sel, 90); showRep(); });
+for (const id of ['#fRepN', '#fUntil', '#fRepDays', '#fStart']) $(id).addEventListener('change', showRep);
+$('#fRepN').addEventListener('input', showRep);
+// ---- Inbox 칸: 켜면 날짜·시간·반복 칸을 숨긴다 ----
+function showInbox(){ const on = $('#fInbox').checked; $('#fWhen').hidden = on; $('#fStepsL').hidden = !on && !!$('#fRep').value; }
+$('#fInbox').addEventListener('change', showInbox);
+$('#fTimed').addEventListener('change', e => setTimed(e.target.checked));
+$('#fAt').addEventListener('input', showEnd);
+$('#fDurs').addEventListener('change', showEnd);
+// pre: 빠른 추가 칸에서 읽은 값 { title, start, due, cat, catNew, prio, at, dur, rrule }
+function openTaskDlg(id, pre){
+  const t = id ? (isOcc(id) ? masterOf(id) : findTask(id)) : null;      // 반복 회차에서 '수정'을 누르면 반복 전체(마스터)를 고친다
+  const p = pre || {};
   S.editId = t ? t.id : null;
-  $('#tdlgT').textContent = t ? '할 일 수정' : '할 일 추가';
-  $('#fTitle').value = t ? t.title : ($('#qa')?.value.trim() || '');
-  $('#fStart').value = t ? t.start : S.sel;
-  $('#fDue').value = t ? t.due : S.sel;
-  fillCats($('#fCat'), t ? t.cat : S.set.lastCat);
-  $('#fNewCatL').hidden = true;
-  $('#fNewCat').value = '';
-  for (const r of $$('input[name=fPrio]')) r.checked = r.value === (t ? t.prio : '');
+  $('#tdlgT').textContent = t ? (t.rrule ? '반복 할 일 수정' : '할 일 수정') : '할 일 추가';
+  $('#fTitle').value = t ? t.title : (p.title || '');
+  $('#fStart').value = t ? (t.inbox ? S.today : t.start) : (p.start || S.sel);
+  $('#fDue').value = t ? (t.inbox ? S.today : t.due) : (p.due || p.start || S.sel);
+  $('#fInbox').checked = t ? !!t.inbox : !!p.inbox;
+  fillCats($('#fCat'), t ? t.cat : (p.cat !== undefined ? p.cat : S.set.lastCat));
+  const nc = !t && p.catNew;                                          // 빠른 추가에 적은 새 분류 이름
+  if (nc) $('#fCat').value = '__new';
+  $('#fNewCatL').hidden = !nc;
+  $('#fNewCat').value = nc ? p.catNew : '';
+  for (const r of $$('input[name=fPrio]')) r.checked = r.value === (t ? t.prio : (p.prio || ''));
+  const at = t ? t.at : (p.at || ''), dur = t ? t.dur : (p.dur || 0);
+  fillDurs(dur);
+  $('#fAt').value = at || '09:00';
+  setTimed(!!at);
   $('#fSteps').value = t ? t.steps.map(s => s.t).join('\n') : '';
+  fillRep(t ? t.rrule : (p.rrule || ''));
+  showInbox();
   $('#fMemo').value = t ? t.memo : '';
   $('#fErr').textContent = '';
   $('#fDel').hidden = !t;
@@ -1446,7 +1980,8 @@ $('#fDel').addEventListener('click', () => { const id = S.editId; $('#tdlg').clo
 $('#tform').addEventListener('submit', e => {
   e.preventDefault();
   const err = m => { $('#fErr').textContent = m; };
-  const title = $('#fTitle').value.trim(), start = $('#fStart').value, due = $('#fDue').value;
+  const inbox = $('#fInbox').checked;
+  const title = $('#fTitle').value.trim(), start = inbox ? S.today : $('#fStart').value, due = inbox ? S.today : $('#fDue').value;
   if (!title) return err('제목을 적어 주세요.');
   if (!isK(start) || !isK(due)) return err('시작일과 목표 일자를 골라 주세요.');
   if (due < start) return err('목표 일자는 시작일보다 빠를 수 없어요.');
@@ -1457,6 +1992,11 @@ $('#tform').addEventListener('submit', e => {
     cat = catByName(nm, true).id;
   }
   const prio = ($('input[name=fPrio]:checked') || { value: '' }).value;
+  const rrule = inbox ? '' : repState();
+  if (rrule && $('#fRepEnd').checked && (!isK($('#fUntil').value) || $('#fUntil').value < start)) return err('끝나는 날은 시작일과 같거나 뒤여야 해요.');
+  const timed = !inbox && $('#fTimed').checked, at = $('#fAt').value;
+  if (timed && PL.clockToMin(at) === null) return err('시작 시각을 골라 주세요.');
+  const dur = +($('input[name=fDur]:checked') || { value: 60 }).value;
   const lines = $('#fSteps').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 50);
   const isNew = !S.editId;
   const t = isNew ? normTask({ id: uid(), created: Date.now() }) : findTask(S.editId);
@@ -1464,17 +2004,33 @@ $('#tform').addEventListener('submit', e => {
   // 같은 이름의 단계는 완료 상태를 그대로 이어 받는다
   const old = new Map();
   for (const s of t.steps){ if (!old.has(s.t)) old.set(s.t, []); old.get(s.t).push(s.done); }
+  const wasRep = !!t.rrule;
   Object.assign(t, { title: title.slice(0, 200), start, due, cat, prio, memo: $('#fMemo').value.slice(0, 5000),
-    steps: lines.map(x => ({ t: x.slice(0, 200), done: (old.get(x) || []).shift() || false })) });
-  if (t.steps.length && t.steps.every(s => s.done) && !t.done){ t.done = true; t.doneAt = S.today; }
+    ...PL.timeFields({ ...t, inbox, at: timed ? at : '', dur: timed ? dur : 0, rrule }),
+    steps: rrule ? [] : lines.map(x => ({ t: x.slice(0, 200), done: (old.get(x) || []).shift() || false })) });
+  if (rrule){ t.done = false; t.doneAt = null; t.progress = 0; }                 // 반복 할 일의 완료는 회차마다 따로 적는다
+  else {
+    if (wasRep){ t.doneOn = {}; t.skip = {}; }                                // 반복을 끄면 회차 기록은 비운다
+    if (t.steps.length && t.steps.every(s => s.done) && !t.done){ t.done = true; t.doneAt = S.today; }
+  }
   if (isNew) markReal();
   if (cat && cat !== S.set.lastCat){ S.set.lastCat = cat; saveSet(); }
   saveTask(t);
   $('#tdlg').close();
-  S.open = t.id;
-  if (!activeOn(t, S.sel)) S.sel = clampK(S.sel, t.start, t.due);
+  if (t.inbox){ S.open = null; render(true); toast(isNew ? `Inbox에 담았어요: ${t.title}` : '할 일을 고쳤어요.', 'Inbox 보기', openInbox); return; }
+  if (t.rrule){
+    // 고른 날에 회차가 있으면 그 회차를 펼치고, 없으면 오늘(또는 시작일) 뒤의 첫 회차로 간다
+    const here = PL.occurrences(t, S.sel, S.sel).find(x => !t.skip[x]);
+    const from = S.today > t.start ? S.today : t.start, next = here || PL.occurrences(t, from, addK(from, 400)).find(x => !t.skip[x]);
+    S.open = next ? t.id + OCC + next : null;
+    if (next) S.sel = next;
+  } else {
+    S.open = t.id;
+    if (!activeOn(t, S.sel)) S.sel = clampK(S.sel, t.start, t.due);
+  }
+  if (bview() === 'month' && S.sel.slice(0, 7) !== S.cursor.slice(0, 7)) S.cursor = S.sel.slice(0, 8) + '01';
   render(true);
-  toast(isNew ? '할 일을 추가했어요.' : '할 일을 고쳤어요.');
+  toast(isNew ? '할 일을 추가했어요.' : t.rrule ? '반복 할 일을 고쳤어요.' : '할 일을 고쳤어요.');
 });
 
 $('#eTypes').insertAdjacentHTML('beforeend', Object.keys(EV_TYPES).map(k =>
@@ -1570,10 +2126,20 @@ $('#rform').addEventListener('submit', e => {
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.1 · 2026-12-10';
+const APP_VER = '투두 플래너 v3.2 · 2026-12-16';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
-function openSearch(){ $('#qIn').value = ''; runSearch(''); $('#qdlg').showModal(); $('#qIn').focus(); }
+function openSearch(){
+  $('#qIn').value = '';
+  $('#qCat').innerHTML = '<option value="">전체</option>' + S.set.cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + '<option value="__none">분류 없음</option>';
+  $('#qCat').value = $('#qPrio').value = $('#qSt').value = '';
+  runSearch('');
+  $('#qdlg').showModal();
+  $('#qIn').focus();
+}
+// 거르기용 상태: 반복 할 일은 '반복', 날짜 없는 할 일은 'Inbox'로 따로 센다
+const sState = t => t.rrule ? 'rep' : t.done ? 'done' : t.inbox ? 'inbox' : stateOf(t);
 function hiMark(text, q){            // 찾은 말을 노란 표시로 (글자는 모두 esc로 안전하게)
+  if (!q) return esc(text);
   const i = text.toLowerCase().indexOf(q);
   if (i < 0) return esc(text);
   return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
@@ -1584,18 +2150,32 @@ function snippet(text, q){           // 긴 글에서 찾은 말 앞뒤만
   const a = Math.max(0, i - 18);
   return (a ? '…' : '') + text.slice(a, i + q.length + 36).replace(/\s+/g, ' ');
 }
+// 반복 할 일에서 찾아 갈 회차: 오늘 뒤의 첫 회차, 없으면 마지막 회차
+function occToGo(t){
+  const ok = x => !t.skip[x];
+  return PL.occurrences(t, S.today, addK(S.today, 400)).find(ok) || PL.occurrences(t, addK(S.today, -400), S.today).filter(ok).pop() || '';
+}
 function runSearch(raw){
   const q = raw.trim().toLowerCase(), out = [];
-  if (q){
-    const has = v => typeof v === 'string' && v.toLowerCase().includes(q);
-    for (const t of tasksAll()){
-      const inLog = Object.entries(t.logs).find(([, v]) => has(v)), inStep = t.steps.find(x => has(x.t));
-      if (has(t.title) || has(t.memo) || inLog || inStep){
-        const sub = has(t.title) ? `${md(t.start)}${t.start !== t.due ? '–' + md(t.due) : ''} · ${t.done ? '완료' : pct(t) + '%'}`
-          : inLog ? `${md(inLog[0])} 기록: ${snippet(inLog[1], q)}` : inStep ? `세부 단계: ${inStep.t}` : `메모: ${snippet(t.memo, q)}`;
-        out.push({ k: '할 일', type: 'task', id: t.id, d: t.start <= S.today && S.today <= t.due ? S.today : t.due, title: t.title, sub, sort: t.due });
-      }
+  const fc = $('#qCat').value, fp = $('#qPrio').value, fs = $('#qSt').value, filt = !!(fc || fp || fs);
+  const has = v => typeof v === 'string' && v.toLowerCase().includes(q);
+  if (q || filt){
+    // 할 일은 반복 회차로 펼치기 전의 원래 할 일(마스터)과 Inbox까지 찾는다
+    for (const t of baseTasks()){
+      if (fc === '__none' ? t.cat : fc && t.cat !== fc) continue;
+      if (fp === 'none' ? t.prio : fp && t.prio !== fp) continue;
+      if (fs && sState(t) !== fs) continue;
+      const inLog = q ? Object.entries(t.logs).find(([, v]) => has(v)) : null, inStep = q ? t.steps.find(x => has(x.t)) : null;
+      if (q && !(has(t.title) || has(t.memo) || inLog || inStep)) continue;
+      const when = t.inbox ? '날짜 없음' : t.rrule ? `${PL.describeRrule(t.rrule, t.start)} 반복` : `${md(t.start)}${t.start !== t.due ? '–' + md(t.due) : ''}`;
+      const sub = !q || has(t.title) ? `${when}${t.at ? ' ' + t.at : ''}${t.rrule ? '' : ` · ${t.done ? '완료' : t.inbox ? 'Inbox' : pct(t) + '%'}`}`
+        : inLog ? `${md(inLog[0])} 기록: ${snippet(inLog[1], q)}` : inStep ? `세부 단계: ${inStep.t}` : `메모: ${snippet(t.memo, q)}`;
+      let d = t.start <= S.today && S.today <= t.due ? S.today : t.due, id = t.id;
+      if (t.rrule){ const nx = occToGo(t); d = nx || t.start; id = nx ? t.id + OCC + nx : ''; }
+      out.push({ k: t.inbox ? 'Inbox' : t.rrule ? '반복' : '할 일', type: t.inbox ? 'inbox' : 'task', id, d, title: t.title, sub, sort: t.due });
     }
+  }
+  if (q && !filt){
     for (const e of eventsAll()) if (has(e.title) || has(e.memo)){
       const d = nextOcc(e) || e.date;
       out.push({ k: '주요 날짜', type: 'day', d, title: e.title, sub: `${mdw(d)}${e.yearly ? ' · 매년' : ''}`, sort: d });
@@ -1607,21 +2187,57 @@ function runSearch(raw){
     for (const [d, m] of memos) if (m && has(m.text)) out.push({ k: '메모', type: 'day', d, title: snippet(m.text, q), sub: mdw(d), sort: d });
   }
   const shown = out.slice(0, 40);
-  $('#qInfo').textContent = !q ? '할 일 제목, 일별 기록, 주요 날짜, 루틴, 하루 메모에서 찾아요.' : out.length ? `${out.length}개 찾았어요${out.length > shown.length ? ' (앞 40개만 보여요)' : ''}.` : '찾는 말이 들어간 기록이 없어요.';
+  $('#qInfo').textContent = !q && !filt ? '할 일 제목, 일별 기록, 주요 날짜, 루틴, 하루 메모에서 찾아요. 분류·중요도·상태로 거를 수도 있어요.'
+    : out.length ? `${out.length}개 찾았어요${out.length > shown.length ? ' (앞 40개만 보여요)' : ''}.` : filt ? '거르기에 맞는 할 일이 없어요. 거르기를 풀어 보세요.' : '찾는 말이 들어간 기록이 없어요.';
   $('#qRes').innerHTML = shown.map(x => `<li><button type="button" data-act="qgo" data-type="${x.type}" data-id="${esc(x.id || '')}" data-d="${esc(x.d || '')}"><span class="qk">${x.k}</span><span class="qt">${hiMark(x.title, q)}</span><span class="qs">${hiMark(x.sub, q)}</span></button></li>`).join('');
 }
 $('#qIn').addEventListener('input', e => runSearch(e.target.value));
+for (const id of ['#qCat', '#qPrio', '#qSt']) $(id).addEventListener('change', () => runSearch($('#qIn').value));
 // 찾기 칸의 Esc: 글자만 지워지는 대신 창을 닫는다
 $('#qIn').addEventListener('keydown', e => { if (e.key === 'Escape'){ e.preventDefault(); $('#qdlg').close(); } });
 $('#qform').addEventListener('submit', e => { e.preventDefault(); const b = $('#qRes button'); if (b && $('#qIn').value.trim() && document.activeElement === $('#qIn')) b.click(); else $('#qdlg').close(); });
 function goResult(type, id, d){
   $('#qdlg').close();
+  if (type === 'inbox'){ openInbox(); return; }
   if (type === 'routine'){ S.openR = id; setView('routine'); scrollTo(0, 0); return; }
-  if (type === 'task') S.open = id;
+  if (type === 'task') S.open = id || null;
   S.cursor = d;
   select(d, type === 'task', true);
   if (!isPhone()) $day.scrollIntoView({ block: 'start' });
 }
+// ---- Inbox: 날짜 없이 먼저 적어 두는 곳. 날짜를 고르면 달력으로 올라간다 ----
+function openInbox(){ renderInbox(); if (!$('#idlg').open) $('#idlg').showModal(); if (!isPhone()) $('#iIn').focus(); }
+function closeInbox(){ if ($('#idlg').open) $('#idlg').close(); }
+function inboxDates(){
+  const T = S.today, wk = addK(T, (6 - wdOf(T) + 7) % 7), o = [[T, '오늘'], [addK(T, 1), '내일']];
+  if (wk > addK(T, 1)) o.push([wk, '이번 주말']);
+  return o;
+}
+function renderInbox(){
+  const list = inboxList();
+  $('#iT').textContent = inboxLeft() ? `Inbox ${inboxLeft()}개` : 'Inbox';
+  $('#iList').innerHTML = list.length ? list.map(t => {
+    const c = catOf(t.cat), id = esc(t.id), nm = esc(t.title);
+    return `<li class="ii${t.done ? ' done' : ''}" style="--cc:${catVar(c)}"><button type="button" class="chk" role="checkbox" aria-checked="${t.done}" data-act="chk" data-id="${id}" aria-label="${nm} 완료">${IC.check}</button>`
+      + `<button type="button" class="iit" data-act="edit" data-id="${id}"><span>${nm}</span><small>${esc(c ? c.name : '분류 없음')}${t.prio ? ` · 중요도 ${PRIO[t.prio]}` : ''}${t.steps.length ? ` · 단계 ${t.steps.length}개` : ''}</small></button>`
+      + (t.done ? '' : `<span class="igo">${inboxDates().map(([d, n]) => `<button type="button" data-act="inb-set" data-id="${id}" data-d="${d}" aria-label="${n}, ${nm} 옮기기">${n}</button>`).join('')}<input type="date" class="dpick" data-inbd="${id}" min="${S.today}" aria-label="${nm}, 날짜 골라 옮기기"></span>`)
+      + '</li>';
+  }).join('') : '<li class="iempty">Inbox가 비어 있어요. 위 칸에 떠오르는 것을 먼저 적어 두세요.</li>';
+}
+function addInbox(){
+  const v = $('#iIn').value.trim();
+  if (!v) return;
+  const t = normTask({ id: uid(), title: v.slice(0, 200), cat: S.set.lastCat && catOf(S.set.lastCat) ? S.set.lastCat : (S.set.cats[0]?.id || ''), start: S.today, due: S.today, inbox: true, created: Date.now() });
+  markReal();
+  saveTask(t);
+  $('#iIn').value = '';
+  render(true);
+  $('#iIn').focus();
+}
+$('#iAdd').addEventListener('click', addInbox);
+$('#iIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); addInbox(); } });
+$('#iform').addEventListener('submit', e => { e.preventDefault(); closeInbox(); });
+document.addEventListener('change', e => { const el = e.target; if (el.matches && el.matches('[data-inbd]') && isK(el.value)) scheduleInbox(el.dataset.inbd, el.value); });
 // ---- 사용법 ----
 function openHelp(){
   $('#hStore').textContent = storeText();
@@ -1747,7 +2363,7 @@ $('#sAddCat').addEventListener('click', () => {
 /* =====================================================================
    16. 백업 저장·복사·불러오기
    ===================================================================== */
-const backupText = () => JSON.stringify({ app: 'todo-planner', version: 2, exportedAt: new Date().toISOString(), docs: currentDocs() }, null, 2);
+const backupText = () => JSON.stringify({ app: 'todo-planner', version: PL.SCHEMA, exportedAt: new Date().toISOString(), docs: currentDocs() }, null, 2);
 function markBackup(){ S.set.lastBackup = S.today; saveSet(); }
 // 백업 파일 저장. 결과 문구를 돌려준다 (설정 창·하루 페이지 알림에서 함께 사용)
 async function exportBackup(){
@@ -2075,6 +2691,11 @@ function cloudMerge(key, theirs, mine, mineNewer){
     const a = String(win.text || ''), b = String(other.text || '');
     const text = !b || a.includes(b) ? a : !a || b.includes(a) ? b : b + '\n\n' + a;   // 먼저 쓴 글 → 나중 글
     return { ...win, text, mood: win.mood || other.mood || 0 };
+  }
+  // 반복 할 일: 두 기기가 서로 다른 회차를 완료하거나 건너뛰었을 수 있으니 날짜 기록은 합친다 (나머지는 나중에 고친 쪽)
+  if (key.startsWith('t_') && win.rrule && other.rrule){
+    const merge = (a, b) => { const o = {}; for (const m of [a, b]) if (m && typeof m === 'object') for (const k of Object.keys(m)) if (m[k]) o[k] = true; return o; };
+    return { ...win, doneOn: merge(win.doneOn, other.doneOn), skip: merge(win.skip, other.skip) };
   }
   if (key === 'settings'){
     const cats = Array.isArray(win.cats) ? [...win.cats] : [];
@@ -2680,10 +3301,19 @@ document.addEventListener('click', e => {
     case 'view': setView(el.dataset.v); break;
     case 'chk': toggleDone(id); break;
     case 'open': S.open = S.open === id ? null : id; render(true); break;
+    case 'tlopen': {                       // 시간표의 블록: 시간표 바로 아래에 그 할 일을 펼치고 보이게
+      S.open = S.open === id ? null : id;
+      render(true);
+      if (S.open) $day.querySelector('.trow.open')?.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' });
+      break;
+    }
+    case 'skip': skipOcc(id); break;
+    case 'inbox': openInbox(); break;
+    case 'inb-set': scheduleInbox(id, d); break;
     case 'step': toggleStep(id, +el.dataset.i); break;
     case 'step-del': delStep(id, +el.dataset.i); break;
     case 'edit': openTaskDlg(id); break;
-    case 'new': openTaskDlg(null); break;
+    case 'new': { const raw = $('#qa')?.value || ''; openTaskDlg(null, raw.trim() ? quickPre(raw) : null); break; }
     case 'del': delTask(id); break;
     case 'snooze': { const t = findTask(id); if (t) shiftTask(id, t.start, addK(t.due, 1), `목표 일자를 ${md(addK(t.due, 1))}로 하루 미뤘어요.`); break; }
     case 'to-today': { const t = findTask(id); if (t) shiftTask(id, t.start <= S.today ? t.start : S.today, S.today, '목표 일자를 오늘로 옮겼어요.'); break; }
@@ -2747,6 +3377,8 @@ $day.addEventListener('input', e => {
     debounce('memo', () => { saveMemo(d, el.value); renderBoard(); }, 700);
   } else if (el.dataset.prog){
     const rv = $('#rv'); if (rv) rv.textContent = el.value + '%';
+  } else if (el.id === 'qa'){
+    const pv = $('#qaP'); if (pv) pv.innerHTML = quickPreview(el.value);
   }
 });
 $day.addEventListener('change', e => { if (e.target.dataset.prog) setProgress(e.target.dataset.prog, +e.target.value); });
@@ -2804,6 +3436,124 @@ $board.addEventListener('drop', e => {
 });
 $board.addEventListener('dragend', () => { S.drag = null; for (const x of $$('.cell.drop')) x.classList.remove('drop'); });
 
+/* ---- 시간표에서 끌어 옮기기 · 아래쪽을 끌어 길이 조절 (15분 단위) ----
+   - 마우스: 블록을 끌면 옮겨지고, 아래 가장자리를 끌면 길이가 바뀐다
+   - 터치: 블록을 꾹 누른 뒤 끌면 옮겨지고(그냥 밀면 화면이 스크롤), 아래 손잡이는 바로 끌 수 있다
+   - 키보드: 블록에 포커스를 두고 Alt+↑/↓ 로 옮기기, Alt+Shift+↑/↓ 로 길이 바꾸기
+   바탕: 외부 피드백판의 같은 기능. 반복 회차를 옮기면 반복 전체의 시각이 바뀐다 (되돌리기 가능) */
+const SNAP = 15;
+let TD = null, tdEnd = 0;
+const snap15 = v => Math.round(v / SNAP) * SNAP;
+const clockOf = m => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+function setTimeOf(id, at, dur, say, canUndo){
+  const t = isOcc(id) ? masterOf(id) : findTask(id);
+  if (!t || !t.at) return;
+  const old = { at: t.at, dur: t.dur || 60 };
+  if (old.at === at && old.dur === dur){ render(true); return; }
+  t.at = at; t.dur = dur;
+  saveTask(t);
+  render(true);
+  const series = isOcc(id) ? '반복 전체의 시간을 ' : '';
+  if (canUndo) toast(`${series}${say}`, '되돌리기', () => setTimeOf(id, old.at, old.dur, '되돌렸어요.', false));
+  else toast(say);
+}
+// 끄는 동안 바꾸는 것은 transform(옮기기)·높이(길이)와 '떠 있는 시각 표시'뿐이다.
+// 손가락이 닿은 블록 안의 글자를 바꾸면 브라우저가 터치를 스크롤로 가로채 버려서, 시각은 따로 띄운 표시에 적는다.
+function tdPreview(){
+  const T = TD, g = T.g, h0 = +g.dataset.h0, h1 = +g.dataset.h1;
+  let s = T.s0, d = T.d0;
+  if (T.mode === 'move') s = clamp(T.s0 + snap15(T.dy / TL_H * 60), h0 * 60, h1 * 60 - T.d0);
+  else d = clamp(snap15(T.d0 + T.dy / TL_H * 60), SNAP, h1 * 60 - T.s0);
+  T.s = s; T.d = d;
+  const top0 = (T.s0 - h0 * 60) / 60 * TL_H + 1;
+  if (T.mode === 'move'){
+    const off = (s - T.s0) / 60 * TL_H;
+    T.el.style.transform = `translateY(${off}px)`;
+    T.lab.style.top = Math.max(0, top0 + off - 30) + 'px';
+  } else {
+    const hh = Math.max(d / 60 * TL_H, 30) - 2;
+    T.el.style.height = hh + 'px';
+    T.lab.style.top = (top0 + hh + 4) + 'px';
+  }
+  T.lab.firstChild.nodeValue = `${clockOf(s)}–${clockOf(s + d)} · ${PL.fmtDur(d)}`;
+}
+function tdActivate(){
+  const T = TD;
+  if (!T || T.active) return;
+  T.active = true;
+  T.el.classList.add('dragging');
+  T.lab = document.createElement('div');
+  T.lab.className = 'tdl';
+  T.lab.setAttribute('aria-hidden', 'true');
+  T.lab.appendChild(document.createTextNode(`${clockOf(T.s0)}–${clockOf(T.s0 + T.d0)}`));
+  T.lab.style.top = Math.max(0, (T.s0 - +T.g.dataset.h0 * 60) / 60 * TL_H - 29) + 'px';
+  T.g.appendChild(T.lab);
+  try { T.el.setPointerCapture(T.pid); } catch (err) {}
+  if (T.type !== 'mouse') buzz();
+  document.body.classList.add('tdrag');
+}
+function tdStop(){
+  if (!TD) return;
+  clearTimeout(TD.timer);
+  TD.el.classList.remove('dragging');
+  TD.el.style.transform = '';
+  if (TD.lab) TD.lab.remove();
+  try { TD.el.releasePointerCapture(TD.pid); } catch (err) {}
+  document.body.classList.remove('tdrag');
+  TD = null;
+}
+document.addEventListener('pointerdown', e => {
+  if (TD || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const blk = e.target.closest && e.target.closest('.tb');
+  if (!blk || e.target.closest('.tk')) return;
+  const g = blk.closest('.tlg2');
+  if (!g) return;
+  const grip = !!e.target.closest('.tbr');
+  TD = { id: blk.dataset.id, el: blk, g, mode: grip ? 'size' : 'move', y0: e.clientY, x0: e.clientX, dy: 0, pid: e.pointerId, type: e.pointerType, s0: +blk.dataset.s, d0: +blk.dataset.dur, s: +blk.dataset.s, d: +blk.dataset.dur, active: false, t0: Date.now() };
+  if (grip) tdActivate();                                                    // 아래 가장자리는 바로 끌 수 있다
+  else if (e.pointerType !== 'mouse') TD.timer = setTimeout(tdActivate, 380);  // 터치는 꾹 눌러야 옮기기 시작
+});
+document.addEventListener('pointermove', e => {
+  if (!TD || e.pointerId !== TD.pid) return;
+  const dy = e.clientY - TD.y0, dist = Math.hypot(e.clientX - TD.x0, dy);
+  if (!TD.active){
+    if (TD.type === 'mouse'){ if (dist > 4) tdActivate(); else return; }
+    else { if (dist > 8) tdStop(); return; }                                // 꾹 누르기 전에 손가락이 움직이면 스크롤
+  }
+  TD.dy = dy;
+  tdPreview();
+});
+document.addEventListener('touchmove', e => { if (TD && TD.active) e.preventDefault(); }, { passive: false });
+document.addEventListener('pointerup', e => {
+  if (!TD || e.pointerId !== TD.pid) return;
+  const T = TD, moved = T.active && (T.s !== T.s0 || T.d !== T.d0), tap = T.mode === 'size' && T.active && Math.abs(T.dy) < 4 && Date.now() - T.t0 < 400;
+  tdStop();
+  if (tap){ const b = $('.tbb', T.el); if (b) b.click(); return; }       // 아래 가장자리를 그냥 눌렀다 뗀 것은 '열기'
+  if (!T.active) return;
+  tdEnd = Date.now();                                                       // 끌기 직후의 click(열기)은 무시
+  if (!moved){ render(true); return; }
+  setTimeOf(T.id, clockOf(T.s), T.d, T.mode === 'move' ? `${clockOf(T.s)}–${clockOf(T.s + T.d)}로 옮겼어요.` : `${clockOf(T.s)}–${clockOf(T.s + T.d)}(${PL.fmtDur(T.d)})로 바꿨어요.`, true);
+});
+document.addEventListener('pointercancel', e => { if (TD && e.pointerId === TD.pid){ const was = TD.active; tdStop(); if (was) render(true); } });
+document.addEventListener('click', e => { if (Date.now() - tdEnd < 350){ e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', e => { if (TD && TD.active) e.preventDefault(); });
+document.addEventListener('keydown', e => {
+  if (!e.altKey || e.metaKey || e.ctrlKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const b = e.target.closest && e.target.closest('.tb .tbb');
+  if (!b) return;
+  const blk = b.closest('.tb'), g = blk.closest('.tlg2');
+  if (!g) return;
+  e.preventDefault();
+  const s = +blk.dataset.s, d = +blk.dataset.dur, dir = e.key === 'ArrowUp' ? -SNAP : SNAP, h0 = +g.dataset.h0, h1 = +g.dataset.h1;
+  const id = blk.dataset.id;
+  let ns = s, nd = d;
+  if (e.shiftKey) nd = clamp(d + dir, SNAP, h1 * 60 - s); else ns = clamp(s + dir, h0 * 60, h1 * 60 - d);
+  if (ns === s && nd === d) return;
+  setTimeOf(id, clockOf(ns), nd, `${clockOf(ns)}–${clockOf(ns + nd)}로 ${e.shiftKey ? '바꿨어요' : '옮겼어요'}.`, true);
+  const nb = $day.querySelector(`.tb[data-id="${CSS.escape(id)}"] .tbb`);
+  if (nb) nb.focus();
+});
+
 // 키보드 단축키
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2824,6 +3574,7 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'KeyW') setView(bview() === 'week' ? 'month' : 'week');
   else if (e.code === 'KeyR') setView('routine');
   else if (e.key === '/'){ e.preventDefault(); openSearch(); }
+  else if (e.code === 'KeyI'){ e.preventDefault(); openInbox(); }
   else if (e.key === '?'){ e.preventDefault(); openHelp(); }
   else if (e.key === 'Escape' && S.open){ S.open = null; render(true); }
 });
@@ -2873,7 +3624,7 @@ document.addEventListener('touchstart', e => {
   swipe = null;
   if (!isPhone() || e.touches.length !== 1 || document.querySelector('dialog[open]')) return;
   const tg = e.target;
-  if (!tg.closest || !tg.closest('#board,#day') || tg.closest('input,textarea,select,.fig,.scroll')) return;
+  if (!tg.closest || !tg.closest('#board,#day') || tg.closest('input,textarea,select,.fig,.scroll,.tlg2')) return;
   swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
 }, { passive: true });
 document.addEventListener('touchend', e => {
@@ -2883,6 +3634,13 @@ document.addEventListener('touchend', e => {
   if (dt > 700 || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6 || S.view === 'routine') return;
   move(dx < 0 ? 1 : -1);
 }, { passive: true });
+// 1분마다 시간표의 '지금' 선과 '지남' 표시를 갱신 (하루 화면에서 무언가를 누르거나 쓰는 중이면 건드리지 않는다)
+setInterval(() => {
+  if (!S.ready || S.sel !== S.today || document.hidden || TD || !$day.querySelector('.tlg2')) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && $day.contains(a)) return;
+  renderDay(false);
+}, 60000);
 // 자정이 지나면 '오늘'을 갱신
 setInterval(() => {
   const t = todayK();

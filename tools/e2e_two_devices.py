@@ -1,7 +1,7 @@
 # 기기 연결 전체 시험 (선택): wrangler dev(로컬 Cloudflare)를 띄우고, 브라우저 두 대(PC·휴대폰)로 실제 화면을 눌러 본다
 #   준비: npm install · pip install playwright · python -m playwright install chromium
 #   실행: python tools/e2e_two_devices.py      (설치된 크롬을 쓰려면 CHROME=/경로/chrome 을 함께)
-import glob, json, os, pathlib, re, base64, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import datetime, glob, json, os, pathlib, re, base64, signal, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 
 ROOT = str(pathlib.Path(__file__).resolve().parent.parent)
@@ -185,6 +185,31 @@ try:
         da, dbb = idb_doc(A, 'm_' + today), idb_doc(B, 'm_' + today)
         check('메모 합치기: 기기 저장소(IndexedDB)도 같음', da and dbb and da['text'] == dbb['text'] == ma, str(da)[:80])
         check('휴대폰 다시 모든 기기에 저장', label(B) == '모든 기기에 저장', label(B))
+        blur(A); blur(B)
+
+        # ---------- 5-2. 반복 할 일(v3.2): 두 기기가 서로 다른 회차를 완료 → 둘 다 남음 / 시간표에서 옮긴 시각도 전파 ----------
+        tomorrow = (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))) + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+        wait_push(A, lambda: add_task(A, '매일 스트레칭 7시'))
+        sync_now(B)
+        rid = A.evaluate("[...document.querySelectorAll('#day .tb')].find(b => b.textContent.includes('스트레칭'))?.dataset.id || ''")
+        mid = rid.split('@')[0]
+        check('반복 할 일 전파: 휴대폰 시간표에 오늘 회차', B.locator('#day .tb:has-text("스트레칭")').count() == 1, rid)
+        B_ctx.set_offline(True)
+        B.click('#day .tb:has-text("스트레칭") .tk'); B.wait_for_timeout(600)
+        blur(A); A.keyboard.press('ArrowRight'); A.wait_for_timeout(400)          # PC는 내일로
+        wait_push(A, lambda: A.click('#day .tb:has-text("스트레칭") .tk'))
+        with B.expect_response(lambda r: '/api/sync' in r.url, timeout=10000):
+            B_ctx.set_offline(False)
+        B.wait_for_timeout(3500)
+        sync_now(A)
+        ra, rb = idb_doc(A, 't_' + mid) or {}, idb_doc(B, 't_' + mid) or {}
+        check('반복 회차 합치기: 두 기기 모두 오늘·내일 완료', set(ra.get('doneOn', {})) == {today, tomorrow} == set(rb.get('doneOn', {})), f"A={sorted(ra.get('doneOn', {}))} B={sorted(rb.get('doneOn', {}))}")
+        A.keyboard.press('ArrowLeft'); A.wait_for_timeout(400)
+        check('PC 오늘 화면: 휴대폰에서 한 완료가 보임', A.get_attribute('#day .tb:has-text("스트레칭") .tk', 'aria-checked') == 'true')
+        A.focus('#day .tb:has-text("스트레칭") .tbb')
+        wait_push(A, lambda: A.keyboard.press('Alt+ArrowDown'))
+        sync_now(B)
+        check('시간표에서 옮긴 시각 전파 (07:15)', '07:15' in B.inner_text('#day .tb:has-text("스트레칭") .tbm'), B.inner_text('#day .tb:has-text("스트레칭") .tbm'))
         blur(A); blur(B)
 
         # ---------- 6. 연결 링크(#join=)로 열기: 묻기만 하고 자동 연결 안 함 ----------

@@ -1,0 +1,200 @@
+// 앱 화면 파일(app/planner.html) 안의 계산 모듈(PL)을 잘라 내어 시험한다.
+// 실행: npm test  (또는 node --test test/logic.test.mjs)
+// 바탕: 외부 피드백판(PWA 3단계)의 tests/logic.test.mjs. 구글 캘린더용 칸은 빼고, 이번에 고친 부분의 시험을 더했다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const html = readFileSync(new URL('../app/planner.html', import.meta.url), 'utf8');
+const a = html.indexOf('/* [PL-BEGIN] */'), b = html.indexOf('/* [PL-END] */');
+assert.ok(a > 0 && b > a, 'planner.html 안에서 [PL-BEGIN]~[PL-END] 표시를 찾지 못했어요');
+const L = new Function(html.slice(a, b) + '\nreturn PL;')();
+
+const T = '2026-12-11';   // 금요일
+
+test('시각 읽기·쓰기', () => {
+  assert.equal(L.clockToMin('14:30'), 870);
+  assert.equal(L.clockToMin('9:05'), 545);
+  assert.equal(L.clockToMin('24:00'), null);
+  assert.equal(L.clockToMin('abc'), null);
+  assert.equal(L.fmtClock(545), '09:05');
+  assert.equal(L.fmtDur(90), '1시간 30분');
+  assert.equal(L.fmtDur(45), '45분');
+  assert.equal(L.endClock('23:30', 90), '24:00');
+  assert.equal(L.endClock('13:30', 90), '15:00');
+});
+
+test('빠른 추가: 시각', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  assert.deepEqual([q('회의 14:00').title, q('회의 14:00').at, q('회의 14:00').dur], ['회의', '14:00', 60]);
+  assert.equal(q('팀 회의 오후 3시').at, '15:00');
+  assert.equal(q('팀 회의 3시').at, '15:00');           // 오전/오후가 없으면 1~6시는 오후
+  assert.equal(q('아침 운동 7시').at, '07:00');
+  assert.equal(q('오전 11시 치과').at, '11:00');
+  assert.equal(q('미팅 3시 30분').at, '15:30');
+  assert.equal(q('미팅 3시 반').at, '15:30');
+  assert.equal(q('점심 오후 12시').at, '12:00');
+  assert.equal(q('심야 오전 12시').at, '00:00');
+  const r = q('회의 14:00-15:30');
+  assert.deepEqual([r.at, r.dur, r.title], ['14:00', 90, '회의']);
+});
+
+test('빠른 추가: 떨어져 있는 아침·저녁 낱말도 따른다 (이번에 고침)', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  let r = q('저녁 약속 7시');
+  assert.deepEqual([r.at, r.title], ['19:00', '저녁 약속']);           // 낱말은 제목에 남긴다
+  r = q('아침 운동 6시');
+  assert.deepEqual([r.at, r.title], ['06:00', '아침 운동']);
+  r = q('저녁 7시 약속');                                               // 붙어 있으면 예전처럼 시각과 함께 읽는다
+  assert.deepEqual([r.at, r.title], ['19:00', '약속']);
+  assert.equal(q('저녁 7:30 약속').at, '19:30');
+  assert.equal(q('오후 반차 13:00').at, '13:00');
+  assert.equal(q('6시 기상').at, '18:00');                              // 낱말이 없으면 1~6시는 오후 (미리보기로 확인)
+  assert.equal(q('오늘의집 장보기').title, '오늘의집 장보기');           // 낱말 안의 '오늘'은 날짜가 아니다
+});
+
+test('빠른 추가: 길이는 시각과 구분', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  const a = q('3시간 공부');
+  assert.equal(a.at, ''); assert.equal(a.dur, 180); assert.equal(a.title, '공부');
+  const b = q('운동 30분');
+  assert.equal(b.at, ''); assert.equal(b.dur, 30);
+  assert.equal(q('발표 준비 1시간 30분').dur, 90);
+  const d = q('코딩 오후 2시 2시간');
+  assert.deepEqual([d.at, d.dur, d.title], ['14:00', 120, '코딩']);
+});
+
+test('빠른 추가: 날짜', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  assert.equal(q('내일 장보기').date, '2026-12-12');
+  assert.equal(q('모레 병원').date, '2026-12-13');
+  assert.equal(q('오늘 청소').date, T);
+  assert.equal(q('주말 청소').date, '2026-12-12');      // 이번 토요일
+  assert.equal(q('월요일 보고').date, '2026-12-14');
+  assert.equal(q('금요일 보고').date, '2026-12-18');    // 오늘이 금요일이면 다음 주
+  assert.equal(q('다음주 수요일 회의').date, '2026-12-16');
+  assert.equal(q('12/25 파티').date, '2026-12-25');
+  assert.equal(q('1월 5일 시험').date, '2027-01-05');   // 지났으면 내년
+  assert.equal(q('12월 11일 마감').date, T);
+  assert.equal(q('13/45 이상한').date, '');
+  assert.equal(q('보고서 ~12/20').due, '2026-12-20');
+  assert.equal(q('보고서 내일 ~+3').due, '2026-12-15');
+  assert.equal(q('보고서 ~+2', ).due, '2026-12-13');    // 날짜를 안 적으면 base(없으면 오늘)부터
+  assert.equal(L.parseQuick('보고서 ~+2', { today: T, base: '2026-12-20' }).due, '2026-12-22');
+});
+
+test('빠른 추가: 분류·중요도·제목 보존', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  const a = q('내일 오전 10시 팀 회의 30분 #업무 !높음');
+  assert.deepEqual([a.title, a.at, a.dur, a.date, a.cat, a.prio], ['팀 회의', '10:00', 30, '2026-12-12', '업무', 'h']);
+  assert.equal(q('보고서 !!').prio, 'm');
+  assert.equal(q('보고서 !').prio, 'l');
+  assert.equal(q('보고서 !!!').prio, 'h');
+  assert.equal(q('3시간 공부 후 3시에 만나기').title.includes('만나기'), true);
+  assert.equal(L.parseQuick('내일모레 3월 계획').title, '내일모레 3월 계획');   // 제목 안의 글자는 건드리지 않는다
+  assert.equal(q('').title, '');
+  assert.equal(q('  띄어쓰기   여러   번  ').title, '띄어쓰기 여러 번');
+});
+
+test('빠른 추가: 반복', () => {
+  const q = s => L.parseQuick(s, { today: T });
+  let r = q('매일 영어 단어');
+  assert.equal(r.rrule, 'FREQ=DAILY'); assert.equal(r.title, '영어 단어');
+  r = q('매주 월요일 주간 회의 10:00');
+  assert.equal(r.rrule, 'FREQ=WEEKLY;BYDAY=MO'); assert.equal(r.title, '주간 회의'); assert.equal(r.at, '10:00'); assert.equal(r.date, '2026-12-14');
+  r = q('매주 월·수·금 운동');
+  assert.equal(r.rrule, 'FREQ=WEEKLY;BYDAY=MO,WE,FR'); assert.equal(r.date, '2026-12-11');       // 오늘이 금요일이라 오늘부터
+  r = q('매주 보고서 제출');
+  assert.equal(r.rrule, 'FREQ=WEEKLY'); assert.equal(r.title, '보고서 제출'); assert.equal(r.date, '');
+  r = q('매주 수학 공부');                                                                       // '수학'의 수를 요일로 읽지 않는다
+  assert.equal(r.rrule, 'FREQ=WEEKLY'); assert.equal(r.title, '수학 공부');
+  r = q('매월 25일 월세 이체');
+  assert.equal(r.rrule, 'FREQ=MONTHLY'); assert.equal(r.date, '2026-12-25'); assert.equal(r.title, '월세 이체');
+  assert.equal(q('매월 5일 카드값').date, '2027-01-05');                                         // 이번 달 5일은 지났으니 다음 달
+  r = q('매년 엄마 생신 3/1');
+  assert.equal(r.rrule, 'FREQ=YEARLY'); assert.equal(r.date, '2027-03-01');
+  assert.equal(q('회의 오늘').rrule, '');
+});
+
+test('시간표: 겹친 일정 나란히', () => {
+  const m = L.layoutBlocks([
+    { id: 'a', s: 540, e: 630 }, { id: 'b', s: 600, e: 660 }, { id: 'c', s: 700, e: 730 }, { id: 'd', s: 540, e: 600 }
+  ]);
+  assert.equal(m.get('a').cols, 2);
+  assert.deepEqual([m.get('c').col, m.get('c').cols], [0, 1]);   // 겹치지 않으면 혼자
+  assert.notEqual(m.get('a').col, m.get('b').col);
+  const s = L.layoutBlocks([{ id: 'x', s: 600, e: 615 }, { id: 'y', s: 620, e: 650 }]);   // 15분짜리도 30분 높이를 차지
+  assert.equal(s.get('x').cols, 2);
+});
+
+test('반복: 규칙 읽기·만들기', () => {
+  assert.deepEqual(L.parseRrule('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20261231'), { freq: 'WEEKLY', interval: 2, byday: [1, 3], until: '2026-12-31' });
+  assert.equal(L.parseRrule('FREQ=HOURLY'), null);
+  assert.equal(L.buildRrule({ freq: 'WEEKLY', interval: 2, byday: [3, 1], until: '2026-12-31' }), 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20261231');
+  assert.equal(L.buildRrule({ freq: 'WEEKLY', interval: 1, byday: [0, 6, 1] }), 'FREQ=WEEKLY;BYDAY=MO,SA,SU');   // 월요일부터 센다
+  assert.equal(L.buildRrule({ freq: 'DAILY', interval: 1 }), 'FREQ=DAILY');
+  assert.equal(L.buildRrule({ freq: 'NOPE' }), '');
+});
+
+test('반복: 회차 펼치기', () => {
+  const occ = (t, a, b) => L.occurrences(t, a, b);
+  assert.deepEqual(occ({ start: '2026-12-10', due: '2026-12-10', rrule: 'FREQ=DAILY' }, '2026-12-09', '2026-12-13'), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']);
+  assert.deepEqual(occ({ start: '2026-12-01', due: '2026-12-01', rrule: 'FREQ=DAILY;INTERVAL=3' }, '2026-12-10', '2026-12-20'), ['2026-12-10', '2026-12-13', '2026-12-16', '2026-12-19']);
+  assert.deepEqual(occ({ start: '2026-12-09', due: '2026-12-09', rrule: 'FREQ=WEEKLY;BYDAY=MO,WE' }, '2026-12-01', '2026-12-23'), ['2026-12-09', '2026-12-14', '2026-12-16', '2026-12-21', '2026-12-23']);
+  assert.deepEqual(occ({ start: '2026-12-11', due: '2026-12-11', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR' }, '2026-12-01', '2027-01-10'), ['2026-12-11', '2026-12-25', '2027-01-08']);
+  assert.deepEqual(occ({ start: '2026-12-11', due: '2026-12-11', rrule: 'FREQ=WEEKLY' }, '2026-12-12', '2027-01-02'), ['2026-12-18', '2026-12-25', '2027-01-01']);
+  assert.deepEqual(occ({ start: '2026-12-11', due: '2026-12-11', rrule: 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR' }, '2027-03-01', '2027-03-31'), ['2027-03-05', '2027-03-19']);
+  // 매월 31일: 짧은 달은 그 달 마지막 날 (2028은 윤년). 구글로 보낼 때는 BYSETPOS로 바꿔야 같아진다 (README '구글 캘린더' 참고)
+  assert.deepEqual(occ({ start: '2028-01-31', due: '2028-01-31', rrule: 'FREQ=MONTHLY' }, '2028-01-01', '2028-04-30'), ['2028-01-31', '2028-02-29', '2028-03-31', '2028-04-30']);
+  assert.deepEqual(occ({ start: '2028-02-29', due: '2028-02-29', rrule: 'FREQ=YEARLY' }, '2028-01-01', '2030-12-31'), ['2028-02-29', '2029-02-28', '2030-02-28']);
+  assert.deepEqual(occ({ start: '2026-12-10', due: '2026-12-10', rrule: 'FREQ=DAILY;UNTIL=20261212' }, '2026-12-01', '2026-12-31'), ['2026-12-10', '2026-12-11', '2026-12-12']);
+  assert.deepEqual(occ({ start: '2026-12-07', due: '2026-12-09', rrule: 'FREQ=WEEKLY' }, '2026-12-15', '2026-12-15'), ['2026-12-14']);
+  assert.deepEqual(occ({ start: '2026-12-07', due: '2026-12-09', rrule: '' }, '2026-12-01', '2026-12-31'), []);
+});
+
+test('반복: 한국어 설명', () => {
+  const d = L.describeRrule;
+  assert.equal(d('FREQ=DAILY'), '매일');
+  assert.equal(d('FREQ=DAILY;INTERVAL=3'), '3일마다');
+  assert.equal(d('FREQ=WEEKLY;BYDAY=MO', '2026-12-07'), '매주 월요일');
+  assert.equal(d('FREQ=WEEKLY;BYDAY=MO,WE,FR'), '매주 월·수·금');
+  assert.equal(d('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'), '매주 평일');
+  assert.equal(d('FREQ=WEEKLY;BYDAY=SA,SU'), '매주 주말');
+  assert.equal(d('FREQ=WEEKLY;INTERVAL=2;BYDAY=FR'), '2주마다 금요일');
+  assert.equal(d('FREQ=WEEKLY', '2026-12-11'), '매주 금요일');
+  assert.equal(d('FREQ=MONTHLY', '2026-12-11'), '매월 11일');
+  assert.equal(d('FREQ=YEARLY', '2026-12-11'), '매년 12월 11일');
+  assert.equal(d('FREQ=WEEKLY;BYDAY=MO;UNTIL=20270301', '2026-12-07'), '매주 월요일 · 2027년 3월 1일까지');
+  assert.equal(d('nope'), '');
+});
+
+test('저장 형식 3: 예전 할 일에도 새 칸이 채워진다', () => {
+  const old = { kind: 'task', id: 't1', title: '예전 할 일', start: '2026-12-01', due: '2026-12-03' };
+  assert.deepEqual(L.timeFields(old), { at: '', dur: 0, rrule: '', doneOn: {}, skip: {}, remind: [], inbox: false, updatedAt: 0 });
+});
+
+test('저장 형식 3: 이상한 값은 걸러낸다', () => {
+  const f = L.timeFields({ at: '9:5', dur: 'x', rrule: 'FREQ=HOURLY', doneOn: { '2026-12-01': 1, bad: 1, '2026-13-01': 1 }, remind: [10, 10, -5, 99999, 30, 60, 120] });
+  assert.equal(f.at, ''); assert.equal(f.dur, 0); assert.equal(f.rrule, '');
+  assert.deepEqual(f.doneOn, { '2026-12-01': true });
+  assert.deepEqual(L.timeFields({ skip: { '2026-12-02': true, nope: true } }).skip, { '2026-12-02': true });
+  assert.deepEqual(f.remind, [10, 30, 60]);
+  assert.deepEqual(L.timeFields({ remind: [10, -1, 30] }).remind, [-1]);             // -1은 '알림 없음'
+  const g = L.timeFields({ at: '9:30', rrule: 'FREQ=WEEKLY;BYDAY=MO,WE' });
+  assert.deepEqual([g.at, g.dur, g.rrule], ['09:30', 60, 'FREQ=WEEKLY;BYDAY=MO,WE']);
+  assert.equal('gcal' in g, false);                                                 // 구글 캘린더 칸은 이번 판에서 쓰지 않는다
+});
+
+test('저장 형식 3: 칸끼리 어긋난 값을 바로잡는다 (이번에 고침)', () => {
+  assert.equal(L.timeFields({ dur: 90 }).dur, 0);                                    // 시각이 없으면 길이도 없다
+  const ib = L.timeFields({ inbox: true, at: '10:00', dur: 30 });
+  assert.deepEqual([ib.inbox, ib.at, ib.dur], [true, '', 0]);                         // Inbox는 날짜·시각이 없다
+  const rr = L.timeFields({ inbox: true, rrule: 'FREQ=DAILY' });
+  assert.deepEqual([rr.inbox, rr.rrule], [false, 'FREQ=DAILY']);                      // 반복이면 Inbox가 아니다
+  const many = {};
+  for (let i = 0; i < 3100; i++) many[L.addK('2020-01-01', i)] = true;
+  const kept = Object.keys(L.timeFields({ doneOn: many }).doneOn);
+  assert.equal(kept.length, 3000);                                                   // 너무 많으면 최근 3000개만
+  assert.equal(kept.includes(L.addK('2020-01-01', 3099)), true);
+  assert.equal(kept.includes('2020-01-01'), false);
+});

@@ -1,12 +1,12 @@
 /* 투두 플래너 서비스 워커 (sw.js) — Cloudflare 배포본
-   tools/build.py가 이 틀에 버전(c3865305f5)과 파일 목록(["/", "/app.js?v=9e62d3e942", "/fonts/fonts.css?v=a1ec724d81", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png", "/privacy", "/privacy.js", "/qr.js"])을 채워 public/sw.js를 만든다.
+   tools/build.py가 이 틀에 버전(4097463799)과 파일 목록(["/", "/app.js?v=5266ce5df6", "/fonts/fonts.css?v=a1ec724d81", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png", "/privacy", "/privacy.js", "/qr.js"])을 채워 public/sw.js를 만든다.
    - 앱 파일을 기기 안 보관함(Cache Storage)에 넣어 두고, 인터넷이 없을 때도 앱을 연다.
    - 기록(할 일·루틴 등)은 여기서 다루지 않는다. 기록은 앱이 IndexedDB에 저장하고, 서버와는 /api/로 직접 맞춘다.
    - /api/ 요청과 다른 사이트(사람 확인 Turnstile 등) 요청은 가로채지 않는다. */
-const VER = 'c3865305f5';
+const VER = '4097463799';
 const SHELL = 'planner-shell-' + VER;   // 앱 파일 보관함 (버전마다 새로 만든다)
 const FONTS = 'planner-fonts';          // 글꼴 보관함 (버전과 상관없이 유지)
-const FILES = ["/", "/app.js?v=9e62d3e942", "/fonts/fonts.css?v=a1ec724d81", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png", "/privacy", "/privacy.js", "/qr.js"];
+const FILES = ["/", "/app.js?v=5266ce5df6", "/fonts/fonts.css?v=a1ec724d81", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/apple-touch-icon.png", "/privacy", "/privacy.js", "/qr.js"];
 
 // 1) 설치: 앱 파일을 미리 보관함에 넣는다 (브라우저의 HTTP 캐시를 건너뛰고 새로 받는다)
 self.addEventListener('install', e => {
