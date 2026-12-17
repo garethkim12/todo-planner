@@ -29,7 +29,7 @@
     {
       "binding": "DB",
       "database_name": "todo-planner-db",
-      "database_id": "7574cbbe-43a0-4b3d-86a9-ffcc12b0d48f",
+      "database_id": "1074a594-df0a-4a85-97ba-8787b161e68f",
       "migrations_dir": "migrations"
     }
   ],
