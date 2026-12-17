@@ -14,6 +14,8 @@
 
 데이터베이스(`todo-planner-db`, 아시아·태평양)는 이미 만들어져 있고, `wrangler.jsonc`에 연결돼 있어요. 아래 순서대로 누르면 돼요.
 
+> 다른 Cloudflare 계정에 배포할 때는 그 계정의 **Storage & databases → D1**에서 `todo-planner-db`를 새로 만들고, `wrangler.jsonc`의 `database_id`를 새 데이터베이스의 ID로 바꿔야 해요. 데이터베이스가 없는 계정에서는 배포가 실패해요.
+
 1. [Cloudflare 대시보드](https://dash.cloudflare.com) → **Workers & Pages** → **Create application**(애플리케이션 만들기)을 눌러요.
 2. **Import a repository**(저장소 가져오기) 옆의 **Get started**를 누르고, Git 계정으로 **GitHub**를 골라요. 처음이면 “Cloudflare Workers and Pages” GitHub 앱을 설치하면서 저장소 `garethkim12/todo-planner`에 접근을 허락해요.
 3. 저장소 목록에서 **todo-planner**를 골라요.
