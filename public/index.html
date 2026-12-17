@@ -200,7 +200,7 @@ svg{display:block}
 .cnt.late{color:var(--late)}
 .link{margin-left:auto;min-height:44px;padding:0 6px;color:var(--cobalt);font-weight:700;font-size:15px}
 .empty{color:var(--ink2);font-size:14px;margin:8px 0}
-.banner.note{background:var(--paper2);border-left:4px solid var(--cobalt)}
+.banner.note,.banner.moved{background:var(--paper2);border-left:4px solid var(--cobalt)}
 .banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px;padding:10px 12px;border-radius:10px;font-size:14px;background:var(--hlsoft)}
 .banner p{margin:0;flex:1 1 220px}
 input:not([type]),input[type=text],input[type=date],input[type=time],input[type=number],select,textarea{width:100%;min-height:44px;border:1.5px solid var(--rule2);border-radius:10px;background:var(--paper);padding:9px 12px;font-size:16px}
@@ -910,6 +910,10 @@ button{touch-action:manipulation}
       <p class="muted" id="sCloudP" style="margin:0 0 8px;font-size:14px"></p>
       <div class="row"><button type="button" class="btn sm" data-act="cloud">기기 연결 관리</button></div>
     </div>
+    <div id="sMoved" hidden>
+      <h3>여러 기기에서 쓰기</h3>
+      <p class="muted" style="margin:0 0 8px;font-size:14px">이렇게 연 화면(내려받은 파일, Claude 아티팩트)에서는 기록이 이 기기에만 저장돼요. PC와 휴대폰에서 같은 기록을 쓰려면 <a id="sMovedA" target="_blank" rel="noopener">새 주소</a>에서 여세요. 여기 기록은 아래 ‘백업 파일 저장’으로 받아 새 주소의 ‘백업 불러오기’로 옮겨요.</p>
+    </div>
     <h3>데이터 보관</h3>
     <p class="muted" id="sStore" style="margin:0;font-size:14px"></p>
     <p class="muted" id="sBackup" style="margin:0;font-size:14px"></p>
@@ -1036,6 +1040,6 @@ button{touch-action:manipulation}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" hidden></div>
 
-<script src="/app.js?v=5266ce5df6"></script>
+<script src="/app.js?v=07b140124c"></script>
 </body>
 </html>

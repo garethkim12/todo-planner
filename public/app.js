@@ -370,7 +370,7 @@ const PRIO = { h: '높음', m: '보통', l: '낮음' };
 const PRIO_ORDER = { h: 0, m: 1, l: 2, '': 3 };
 const STATE_TXT = { done: '완료', late: '지연', doing: '진행 중', todo: '시작 전' };
 const defaults = () => ({
-  kind: 'settings', weekStart: 0, holidays: true, introDone: false, lastCat: 'work', stamp: 'check', lastBackup: '', vibrate: true,
+  kind: 'settings', weekStart: 0, holidays: true, introDone: false, lastCat: 'work', stamp: 'check', lastBackup: '', vibrate: true, movedHide: false,
   cats: [{ id: 'work', name: '업무', c: 0 }, { id: 'study', name: '공부', c: 1 }, { id: 'life', name: '개인', c: 2 }, { id: 'health', name: '건강', c: 3 }]
 });
 // ---- 루틴 (마이루틴 벤치마킹) ----
@@ -476,6 +476,7 @@ function normSet(v){
   d.stamp = Object.hasOwn(STAMPS, v.stamp) ? v.stamp : 'check';
   d.lastBackup = isK(v.lastBackup) ? v.lastBackup : '';
   d.vibrate = v.vibrate !== false;
+  d.movedHide = !!v.movedHide;
   return d;
 }
 // 루틴: log는 날짜별 기록 { n: 한 횟수, rest: 쉼, memo: 짧은 메모 }
@@ -1652,6 +1653,9 @@ function renderDay(force){
   if (!S.ready){ $day.innerHTML = h + '<p class="empty">저장된 기록을 불러오는 중이에요.</p>'; return; }
   if (S.sample) h += `<div class="banner"><p>지금 보이는 항목은 둘러보기용 예시예요. 할 일, 루틴, 주요 날짜를 직접 추가하면 예시는 사라지고, 그때부터 저장됩니다.</p><button class="btn sm" data-act="hide-sample">예시 지우고 시작</button></div>`;
   if (S.note) h += `<div class="banner note" role="status"><p>${esc(S.note)}</p>${S.noteAct === 'cloud' ? '<button class="btn sm" data-act="cloud">기기 연결 관리</button>' : '<button class="btn sm" data-act="help">저장 방식 보기</button>'}</div>`;
+  // 단독 파일·아티팩트: 여러 기기 연동이 되는 공개 주소로 안내 (닫으면 설정에서만 보인다)
+  if (!CLOUD && !S.set.movedHide)
+    h += `<div class="banner moved"><p>PC와 휴대폰에서 같은 기록을 쓰려면 <a href="${HOME_URL}" target="_blank" rel="noopener">새 주소</a>에서 여세요. 여기 적은 기록은 설정의 ‘백업 파일 저장’으로 받아 새 주소의 ‘백업 불러오기’로 옮길 수 있어요.</p><button class="btn sm" data-act="moved-hide" aria-label="새 주소 안내 닫기">닫기</button></div>`;
   // 기기에만 저장되는 경우: 7일마다 백업 알림
   if (isLocalKind() && !(CLOUD && Cloud.on && Cloud.state === 'ok') && !S.sample && (S.tasks.size || S.routines.size || S.memos.size) && (!S.set.lastBackup || gap(S.set.lastBackup, T) >= 7))
     h += `<div class="banner"><p>이 기기에만 저장되고 있어요. 휴대폰을 바꾸거나 브라우저 기록을 지우면 사라질 수 있으니 백업 파일을 받아 두세요. 마지막 백업: ${S.set.lastBackup ? mdw(S.set.lastBackup) : '없음'}</p><button class="btn sm" data-act="backup">지금 백업</button></div>`;
@@ -2126,7 +2130,7 @@ $('#rform').addEventListener('submit', e => {
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.2 · 2026-12-16';
+const APP_VER = '투두 플래너 v3.2.1 · 2026-12-17';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
 function openSearch(){
   $('#qIn').value = '';
@@ -2289,6 +2293,8 @@ function renderSettings(){
     `<label><input type="radio" name="sStamp" value="${k}" ${S.set.stamp === k ? 'checked' : ''}><span><b class="stampic">${stampSvg(k)}</b>${STAMP_NAME[k]}</span></label>`).join('');
   $('#sStore').textContent = storeText();
   if (CLOUD) $('#sCloudP').textContent = cloudStatusText();
+  $('#sMoved').hidden = CLOUD;
+  $('#sMovedA').href = HOME_URL;
   $('#sVer').textContent = APP_VER;
   $('#sBackup').textContent = `마지막 백업: ${S.set.lastBackup ? mdw(S.set.lastBackup) : '없음'}`;
   $('#sMsg').textContent = '';
@@ -2485,6 +2491,8 @@ function drawIcon(){
      같은 문서를 두 기기에서 고치면 나중에 고친 쪽이 남는다. 루틴 도장·하루 메모·분류는 합친다.
    ===================================================================== */
 const CLOUD = !window.claude && /^https?:$/.test(location.protocol) && document.querySelector('meta[name="planner-cloud"]')?.content === '1';
+// 단독 파일·Claude 아티팩트로 열었을 때(여러 기기 연동이 없는 곳) 알려 줄 공개 주소. 다른 곳에 배포하면 이 값을 바꾼다
+const HOME_URL = 'https://todo-planner.med-study.workers.dev';
 const CLOUD_LS = 'todo-planner-cloud';
 const utf8 = new TextEncoder(), utf8d = new TextDecoder();
 const Cloud = {
@@ -3320,6 +3328,7 @@ document.addEventListener('click', e => {
     case 'ev-new': openEvDlg(null); break;
     case 'ev-edit': openEvDlg(id); break;
     case 'hide-sample': hideSample(); break;
+    case 'moved-hide': S.set.movedHide = true; saveSet(); render(true); toast('안내를 닫았어요. 설정의 ‘여러 기기에서 쓰기’에서 다시 볼 수 있어요.'); break;
     case 'settings': openSettings(); break;
     case 'search': openSearch(); break;
     case 'help': openHelp(); break;
