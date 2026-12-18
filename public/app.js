@@ -1006,13 +1006,22 @@ function memoRoutine(id, d, text){
   saveRoutine(r);
 }
 // 같은 시간대 안에서 한 칸 위(-1)·아래(+1)로. 순서 값은 묶음 전체를 10, 20, 30…으로 다시 매기고, 바뀐 루틴만 저장(→ 다른 기기에도 전달)
-function moveRoutine(id, dir){
+// 순서 바꾸기의 핵심: 같은 시간대 묶음에서 한 칸 옮기고 10, 20, 30…으로 다시 매긴 뒤 바뀐 루틴만 저장(→ 다른 기기에도 전달)
+// d(날짜)를 주면 그날 보이는 루틴끼리 자리를 맞바꾼다: 그날 안 하는 루틴(예: 주말만)은 건너뛰고 자기 자리를 그대로 지킨다
+// (두 루틴의 자리만 바꾸므로, 위로 한 번 → 아래로 한 번 하면 처음과 똑같은 순서로 돌아온다)
+function reorderRoutine(id, dir, d){
   const r = findRoutine(id);
-  if (!r) return;
-  const g = routineGroup(r), i = g.indexOf(r), j = i + dir;
-  if (i < 0 || j < 0 || j >= g.length) return;
+  if (!r) return false;
+  const g = routineGroup(r), vis = d ? g.filter(x => onDay(x, d)) : g, nb = vis[vis.indexOf(r) + dir];
+  if (!vis.includes(r) || !nb) return false;
+  const i = g.indexOf(r), j = g.indexOf(nb);
   [g[i], g[j]] = [g[j], g[i]];
   g.forEach((x, k) => { const o = (k + 1) * 10; if (x.order !== o){ x.order = o; saveRoutine(x); } });
+  return true;
+}
+// 루틴 탭 '내 루틴'의 위로·아래로 (그만둔 루틴을 뺀 모든 루틴이 보이는 목록이라 바로 옆 루틴과 바꾼다)
+function moveRoutine(id, dir){
+  if (!reorderRoutine(id, dir)) return;
   S.openR = id;
   render(true);
   // 키보드로 누른 사람이 이어서 옮길 수 있게 같은 방향 단추에(끝에 닿았으면 반대쪽 단추에) 초점을 둔다
@@ -1783,7 +1792,7 @@ function routineRow(r, d){
   return `<div class="rrow ${s}">
     <button class="stamp ${s === 'done' ? 'done' : s === 'rest' ? 'rest' : ''}" style="--cc:${cv};--p:${p}" data-act="rtap" data-id="${id}" data-d="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(label)}"><b>${inner}</b></button>
     <div><div class="rname">${esc(r.title)}${r.sample ? ' <span class="smp">예시</span>' : ''}</div><div class="rmeta">${st >= 2 ? `<span class="streak">${st}일 연속</span>` : ''}${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}${s === 'miss' ? '<span>못 함</span>' : ''}${e.memo ? `<span>${esc(e.memo)}</span>` : ''}</div></div>
-    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}메모, 고치기, 삭제">${IC.more}</button></div>
+    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}순서, 메모, 고치기, 삭제">${IC.more}</button></div>
   </div>`;
 }
 // 하루 목록의 순서: 안 끝난 일 먼저 → 시각이 있는 일은 시각 순 → 나머지는 중요도·목표 일자 순
@@ -2157,7 +2166,7 @@ $('#rform').addEventListener('submit', e => {
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.3 · 2026-12-18';
+const APP_VER = '투두 플래너 v3.3.1 · 2026-12-18';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
 function openSearch(){
   $('#qIn').value = '';
@@ -2294,8 +2303,30 @@ function openRoutineActions(id, d){
   $('#raMinusS').textContent = `지금 ${e.n}/${r.goal}회`;
   $('#raMemoL').hidden = fut;
   $('#raMemo').value = e.memo || '';
+  raMoveState();
   $('#radlg').showModal();
 }
+// ⋯ 창의 순서 줄: 그날 보이는 같은 시간대 루틴 가운데 몇 번째인지, 끝이면 그쪽 단추를 끈다 (혼자면 줄을 숨긴다)
+function raMoveState(){
+  const a = S.ra, r = a && findRoutine(a.id);
+  const vis = r ? routineGroup(r).filter(x => onDay(x, a.d)) : [], i = r ? vis.indexOf(r) : -1;
+  $('#raMove').hidden = vis.length < 2 || i < 0;
+  if (i < 0) return;
+  $('#raMoveS').textContent = `${PART_NAME[r.part]} ${i + 1}/${vis.length}번째`;
+  $('#raUp').disabled = i === 0;
+  $('#raDown').disabled = i === vis.length - 1;
+}
+// 창은 열어 둔 채 옮긴다 (여러 칸 옮길 수 있게). 끝에 닿아 단추가 꺼지면 반대쪽 단추로 초점
+function raMove(dir){
+  const a = S.ra;
+  if (!a || !reorderRoutine(a.id, dir, a.d)) return;
+  render(true);
+  raMoveState();
+  const b = $(dir < 0 ? '#raUp' : '#raDown'), c = $(dir < 0 ? '#raDown' : '#raUp');
+  if (b.disabled && !c.disabled) c.focus();
+}
+$('#raUp').addEventListener('click', () => raMove(-1));
+$('#raDown').addEventListener('click', () => raMove(1));
 const closeRoutineActions = () => { if ($('#radlg').open) $('#radlg').close(); };
 // 완료·Esc·뒤로 가기 어느 쪽으로 닫아도 바뀐 메모는 저장
 $('#radlg').addEventListener('close', () => {
