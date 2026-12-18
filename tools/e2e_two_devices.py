@@ -212,6 +212,30 @@ try:
         check('시간표에서 옮긴 시각 전파 (07:15)', '07:15' in B.inner_text('#day .tb:has-text("스트레칭") .tbm'), B.inner_text('#day .tb:has-text("스트레칭") .tbm'))
         blur(A); blur(B)
 
+        # ---------- 5-3. 루틴 순서·삭제(v3.3): PC에서 위로 옮긴 순서와 ⋯ 창에서 지운 것이 휴대폰에도 ----------
+        def new_routine(pg, title):
+            pg.locator('[data-act="view"][data-v="routine"]:visible').first.click(); pg.wait_for_timeout(250)
+            pg.click('#board [data-act="r-new"]'); pg.wait_for_timeout(200)
+            pg.fill('#rTitle', title); pg.click('#rParts label:has(input[value="am"])')
+            pg.click('#rform button[type=submit]'); pg.wait_for_timeout(300)
+        def day_routines(pg): return [t.strip() for t in pg.locator('#day #secRoutine .rname').all_inner_texts()]
+        def routine_id(pg, title): return pg.evaluate("t => [...document.querySelectorAll('#board .rtitle')].find(b => b.textContent.trim() === t)?.dataset.id || ''", title)
+        new_routine(A, '물 마시기')
+        wait_push(A, lambda: new_routine(A, '책 읽기'))
+        sync_now(B)
+        check('루틴 전파: 휴대폰 순서 = 만든 순서', day_routines(B)[:2] == ['물 마시기', '책 읽기'], day_routines(B))
+        bk, wt = routine_id(A, '책 읽기'), routine_id(A, '물 마시기')
+        A.click(f'#board .rtitle[data-id="{bk}"]'); A.wait_for_timeout(250)
+        wait_push(A, lambda: A.click(f'#board [data-act="r-up"][data-id="{bk}"]'))
+        sync_now(B)
+        check('루틴 순서 전파: 휴대폰도 책 읽기가 위', day_routines(B)[:2] == ['책 읽기', '물 마시기'], day_routines(B))
+        A.click(f'#day [data-act="rmore"][data-id="{wt}"]'); A.wait_for_timeout(250)
+        wait_push(A, lambda: A.click('#raDel'))
+        sync_now(B)
+        check('루틴 삭제 전파: 휴대폰에서도 사라짐', '물 마시기' not in day_routines(B) and '책 읽기' in day_routines(B), day_routines(B))
+        check('루틴 삭제: 서버에도 남지 않음(두 기기 저장소 모두 없음)', idb_doc(A, 'r_' + wt) is None and idb_doc(B, 'r_' + wt) is None)
+        blur(A); blur(B)
+
         # ---------- 6. 연결 링크(#join=)로 열기: 묻기만 하고 자동 연결 안 함 ----------
         C_ctx = new_device(b, True)
         C = page(C_ctx, BASE + '/#join=' + code)

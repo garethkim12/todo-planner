@@ -821,7 +821,11 @@ const routinesAll = () => S.sample ? [...S.routines.values(), ...S.smp.routines]
 const findRoutine = id => S.routines.get(id) || (S.sample ? S.smp.routines.find(r => r.id === id) : undefined);
 // 루틴 색: 분류 색, 분류가 없으면 표지의 파란색
 const rColor = r => { const c = catOf(r.cat); return c ? catVar(c) : 'var(--cover)'; };
+// 그 색으로 칠한 칸 위의 글자색 (대비 4.5:1 이상): 표지색 → 흰색, 보라 → 밝은 화면 흰색·어두운 화면 검정, 나머지 → 검정
+const rOn = r => { const c = catOf(r.cat); return !c ? '#fff' : c.c === 6 ? 'var(--o6)' : '#000'; };
 const sortRoutines = list => list.sort((a, b) => (PART_ORDER[a.part] - PART_ORDER[b.part]) || (a.order - b.order) || (a.created - b.created));
+// 루틴 탭 '내 루틴'의 같은 시간대 묶음 (그만둔 루틴은 빼고, 화면에 보이는 순서 그대로)
+const routineGroup = r => sortRoutines(routinesAll().filter(x => x.part === r.part && (!x.end || x.end >= S.today)));
 // 그 날 해야 하는 루틴인가: 시작일 이후, 그만둔 날 이전, 반복 요일에 해당
 const onDay = (r, d) => r.start <= d && (!r.end || d <= r.end) && r.days.includes(wdOf(d));
 // 그 날의 상태: done 달성 / part 하는 중 / rest 쉼 / miss 못 함 / todo 아직 / off 쉬는 요일
@@ -1000,6 +1004,21 @@ function memoRoutine(id, d, text){
   e.memo = text.trim().slice(0, 300);
   cleanLog(r, d);
   saveRoutine(r);
+}
+// 같은 시간대 안에서 한 칸 위(-1)·아래(+1)로. 순서 값은 묶음 전체를 10, 20, 30…으로 다시 매기고, 바뀐 루틴만 저장(→ 다른 기기에도 전달)
+function moveRoutine(id, dir){
+  const r = findRoutine(id);
+  if (!r) return;
+  const g = routineGroup(r), i = g.indexOf(r), j = i + dir;
+  if (i < 0 || j < 0 || j >= g.length) return;
+  [g[i], g[j]] = [g[j], g[i]];
+  g.forEach((x, k) => { const o = (k + 1) * 10; if (x.order !== o){ x.order = o; saveRoutine(x); } });
+  S.openR = id;
+  render(true);
+  // 키보드로 누른 사람이 이어서 옮길 수 있게 같은 방향 단추에(끝에 닿았으면 반대쪽 단추에) 초점을 둔다
+  const q = a => $(`#board [data-act="${a}"][data-id="${CSS.escape(id)}"]`);
+  const b = q(dir < 0 ? 'r-up' : 'r-down'), c = q(dir < 0 ? 'r-down' : 'r-up');
+  (b && !b.disabled ? b : c)?.focus();
 }
 function delRoutine(id){
   const r = findRoutine(id);
@@ -1601,7 +1620,15 @@ function routineItem(r){
     ${open ? routineDetail(r, cv) : ''}
   </div>`;
 }
-// 펼친 루틴: 최근 5주 히트맵 + 날짜별 메모 + 수정·삭제
+// 같은 시간대에 루틴이 둘 이상일 때만 위로·아래로 (맨 위·맨 아래에서는 그쪽 단추를 끈다)
+function moveBtns(r){
+  const g = !r.end || r.end >= S.today ? routineGroup(r) : [], i = g.indexOf(r);
+  if (g.length < 2 || i < 0) return '';
+  const pos = `${PART_NAME[r.part]} ${i + 1}/${g.length}번째`;
+  return `<button class="btn sm mv" data-act="r-up" data-id="${esc(r.id)}"${i === 0 ? ' disabled' : ''} aria-label="${esc(`${r.title} 위로 옮기기, 지금 ${pos}`)}">${IC.up}위로</button>`
+    + `<button class="btn sm mv" data-act="r-down" data-id="${esc(r.id)}"${i === g.length - 1 ? ' disabled' : ''} aria-label="${esc(`${r.title} 아래로 옮기기, 지금 ${pos}`)}">${IC.down}아래로</button>`;
+}
+// 펼친 루틴: 최근 5주 히트맵 + 날짜별 메모 + 순서·수정·삭제
 function routineDetail(r, cv){
   const T = S.today, end = addK(weekStartOf(T), 6), start = addK(end, -34);
   const heads = Array.from({ length: 7 }, (_, i) => `<em>${WD[(i + S.set.weekStart) % 7]}</em>`).join('');
@@ -1611,10 +1638,10 @@ function routineDetail(r, cv){
   }).join('');
   const memos = Object.keys(r.log).filter(k => r.log[k].memo).sort().reverse().slice(0, 6);
   return `<div class="rdet">
-    <div class="heat" role="img" aria-label="${esc(r.title)} 최근 5주 기록">${heads}${cells}</div>
+    <div class="heat" role="img" aria-label="${esc(r.title)} 최근 5주 기록" style="--oc:${rOn(r)}">${heads}${cells}</div>
     <div>${r.memo ? `<p class="tmemo">${esc(r.memo)}</p>` : ''}
       ${memos.length ? `<ul class="rlog">${memos.map(k => `<li><b>${mdw(k)}</b>${esc(r.log[k].memo)}</li>`).join('')}</ul>` : '<p class="empty">하루 페이지에서 루틴 옆 ‘메모’를 누르면 그날의 짧은 기록이 여기 모여요.</p>'}
-      <div class="tact" style="margin-top:12px"><button class="btn sm" data-act="r-edit" data-id="${esc(r.id)}">수정</button><button class="btn sm danger" data-act="r-del" data-id="${esc(r.id)}">삭제</button></div>
+      <div class="tact" style="margin-top:12px">${moveBtns(r)}<button class="btn sm" data-act="r-edit" data-id="${esc(r.id)}">수정</button><button class="btn sm danger" data-act="r-del" data-id="${esc(r.id)}">삭제</button></div>
     </div>
   </div>`;
 }
@@ -1756,7 +1783,7 @@ function routineRow(r, d){
   return `<div class="rrow ${s}">
     <button class="stamp ${s === 'done' ? 'done' : s === 'rest' ? 'rest' : ''}" style="--cc:${cv};--p:${p}" data-act="rtap" data-id="${id}" data-d="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(label)}"><b>${inner}</b></button>
     <div><div class="rname">${esc(r.title)}${r.sample ? ' <span class="smp">예시</span>' : ''}</div><div class="rmeta">${st >= 2 ? `<span class="streak">${st}일 연속</span>` : ''}${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}${s === 'miss' ? '<span>못 함</span>' : ''}${e.memo ? `<span>${esc(e.memo)}</span>` : ''}</div></div>
-    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}메모, 고치기">${IC.more}</button></div>
+    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}메모, 고치기, 삭제">${IC.more}</button></div>
   </div>`;
 }
 // 하루 목록의 순서: 안 끝난 일 먼저 → 시각이 있는 일은 시각 순 → 나머지는 중요도·목표 일자 순
@@ -2130,7 +2157,7 @@ $('#rform').addEventListener('submit', e => {
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.2.1 · 2026-12-17';
+const APP_VER = '투두 플래너 v3.3 · 2026-12-18';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
 function openSearch(){
   $('#qIn').value = '';
@@ -2282,6 +2309,8 @@ $('#raform').addEventListener('submit', e => { e.preventDefault(); closeRoutineA
 $('#raRest').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); restRoutine(a.id, a.d); } });
 $('#raMinus').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); minusRoutine(a.id, a.d); } });
 $('#raEdit').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); openRoutineDlg(a.id); } });
+// 삭제: 창이 닫히며 메모를 저장하지 않게 S.ra를 먼저 비운다 (지운 루틴이 메모 저장으로 되살아나지 않게)
+$('#raDel').addEventListener('click', () => { const a = S.ra; if (!a) return; S.ra = null; closeRoutineActions(); delRoutine(a.id); });
 
 function renderSettings(){
   for (const r of $$('input[name=sWs]')) r.checked = +r.value === S.set.weekStart;
@@ -3343,6 +3372,8 @@ document.addEventListener('click', e => {
     case 'r-new': openRoutineDlg(null); break;
     case 'r-edit': openRoutineDlg(id); break;
     case 'r-del': delRoutine(id); break;
+    case 'r-up': moveRoutine(id, -1); break;
+    case 'r-down': moveRoutine(id, 1); break;
     case 'ropen':
       if (S.view !== 'routine'){ S.openR = id; S.view = 'routine'; try { localStorage.setItem('todo-planner-view', 'routine'); } catch (err) {} render(true); scrollTo(0, 0); }
       else { S.openR = S.openR === id ? null : id; renderBoard(); }

@@ -67,11 +67,15 @@
     --c6:light-dark(#6a4ce2,#9887ef);
     --c7:light-dark(#ec4647,#eb6263);
     --cx:light-dark(#9aa0b0,#5b6072);
+    --o6:light-dark(#fff,#000);   /* 보라 위 글자색 (나머지 분류 색 위에는 검정, 표지색 위에는 흰색이 4.5:1을 넘는다) */
   }
 }
 /* light-dark()를 모르는 옛 브라우저(삼성 인터넷 26 이하 등): 같은 색을 따로 적는다.
    밝은 색이 기본이고, 기기가 다크이거나 설정에서 다크를 고르면 어두운 색 */
 @supports not (color:light-dark(#000,#fff)){
+  :root{--o6:#fff}
+  @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--o6:#000}}
+  :root[data-theme=dark]{--o6:#000}
   :root{--paper:#ffffff;--paper2:#f3f4f8;--ink:#1c1d24;--ink2:#5d6070;--rule:#e2e4ec;--rule2:#c4c8d6;--cover:#2a3fd6;--cobalt:#2a3fd6;--hlsoft:#fff3b0;--hlband:rgba(255,225,74,.26);--red:#c62f35;--ok:#0a7d1e;--late:#c8282e;--amber:#b9770a;--mute:#7d8296;--track:#8a8fa3;--c0:#257de0;--c1:#f47230;--c2:#00b894;--c3:#f2a600;--c4:#ee7fac;--c5:#008a17;--c6:#6a4ce2;--c7:#ec4647;--cx:#9aa0b0;}
   @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#13151d;--paper2:#1a1d27;--ink:#eceef6;--ink2:#a4a8ba;--rule:#2a2e3b;--rule2:#3d4255;--cover:#202b8f;--cobalt:#97a3ff;--hlsoft:#33301d;--hlband:rgba(255,225,74,.09);--red:#ff7f83;--ok:#53c556;--late:#ff6b6f;--amber:#e0a43a;--mute:#7a7f94;--track:#6e738a;--c0:#338ced;--c1:#e76624;--c2:#00a888;--c3:#d28e05;--c4:#e24d8b;--c5:#0aac23;--c6:#9887ef;--c7:#eb6263;--cx:#5b6072;}}
   :root[data-theme=dark]{--paper:#13151d;--paper2:#1a1d27;--ink:#eceef6;--ink2:#a4a8ba;--rule:#2a2e3b;--rule2:#3d4255;--cover:#202b8f;--cobalt:#97a3ff;--hlsoft:#33301d;--hlband:rgba(255,225,74,.09);--red:#ff7f83;--ok:#53c556;--late:#ff6b6f;--amber:#e0a43a;--mute:#7a7f94;--track:#6e738a;--c0:#338ced;--c1:#e76624;--c2:#00a888;--c3:#d28e05;--c4:#e24d8b;--c5:#0aac23;--c6:#9887ef;--c7:#eb6263;--cx:#5b6072;}
@@ -499,6 +503,9 @@ label.ck input{width:20px;height:20px;flex:none;accent-color:var(--cover)}
 .arow small{grid-column:2;font-size:14px;font-weight:500;color:var(--ink2)}
 .arow:hover{border-color:var(--cobalt)}
 .arow[aria-pressed=true]{border-color:var(--cobalt);background:var(--paper2)}
+.arow.del,.arow.del svg{color:var(--late)}
+.arow.del:hover{border-color:var(--late)}
+.btn.mv svg{width:10px;height:10px}
 .moods{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .moods button{--mc:var(--cx);display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:999px;border:1.5px solid var(--rule2);font-size:14px;font-weight:600}
 .moods i{width:12px;height:12px;border-radius:50%;background:var(--mc)}
@@ -554,9 +561,9 @@ label.ck input{width:20px;height:20px;flex:none;accent-color:var(--cover)}
 .heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .heat em{font-style:normal;font-size:13px;font-weight:700;color:var(--ink2);text-align:center}
 .heat span{aspect-ratio:1;border-radius:7px;display:grid;place-items:center;font-family:var(--num);font-size:13px;font-weight:700;color:var(--ink2)}
-.heat .done{color:#fff}
+.heat .done{color:var(--oc,#fff)}
 .heat .now{outline:2px solid var(--ink);outline-offset:1px}
-.heat .fut{background:transparent;opacity:.4}
+.heat .fut{background:transparent;box-shadow:inset 0 0 0 1.5px var(--rule);font-weight:500}
 .stampic{display:inline-grid;font-weight:inherit}
 .stampic svg{width:18px;height:18px}
 .rlog{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14px}
@@ -883,6 +890,7 @@ button{touch-action:manipulation}
       <button type="button" class="arow" id="raRest" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span id="raRestT">오늘은 쉼</span><small>쉰 날은 연속 기록이 끊기지 않아요</small></button>
       <button type="button" class="arow" id="raMinus"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12h8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span>1회 빼기</span><small id="raMinusS"></small></button>
       <button type="button" class="arow" id="raEdit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4.2L15.6 5.2a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L9.2 18 5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>루틴 고치기</span><small>이름, 시간대, 요일, 하루 횟수</small></button>
+      <button type="button" class="arow del" id="raDel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.8 7l.9 12.2h8.6L17.2 7M10.2 10.8v5.4M13.8 10.8v5.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>루틴 삭제</span><small>지운 뒤 알림에서 되돌릴 수 있어요</small></button>
     </div>
     <label id="raMemoL">이 날의 메모<textarea id="raMemo" rows="2" maxlength="300" placeholder="예: 비가 와서 실내에서 했어요"></textarea></label>
     <div class="dact"><span class="gap"></span><button type="submit" class="btn primary">완료</button></div>
@@ -988,7 +996,7 @@ button{touch-action:manipulation}
       <li><b>하루</b>그날의 할 일, 루틴 도장, 하루 메모와 기분. 맨 위 숫자 칸(할 일·루틴·밀린 할 일·D-day)을 누르면 그 묶음으로 내려가요.</li>
       <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요.</li>
       <li><b>주간</b>한 주의 계획표, 진척도 그래프, 루틴 체크표.</li>
-      <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴.</li>
+      <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴. 루틴 이름을 누르면 펼쳐지고, 위로·아래로(같은 시간대 안에서 순서 바꾸기)·수정·삭제를 할 수 있어요.</li>
     </ul>
     <h3>루틴 신호등</h3>
     <ul class="hlist lamps">
@@ -1015,7 +1023,7 @@ button{touch-action:manipulation}
     <h3>휴대폰</h3>
     <ul class="hlist">
       <li>화면을 좌우로 밀면 앞뒤 날짜로 넘어가요. 달력은 달, 주간은 주 단위예요.</li>
-      <li>루틴 줄 끝의 ⋯ 를 누르면 쉼, 1회 빼기, 메모, 루틴 고치기를 할 수 있어요.</li>
+      <li>루틴 줄 끝의 ⋯ 를 누르면 쉼, 1회 빼기, 메모, 루틴 고치기, 루틴 삭제를 할 수 있어요.</li>
       <li>달력·주간·루틴 화면에서 휴대폰의 뒤로 가기를 누르면 하루 화면으로 돌아와요.</li>
     </ul>
     <h3>키보드 (PC)</h3>
@@ -1041,6 +1049,6 @@ button{touch-action:manipulation}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" hidden></div>
 
-<script src="/app.js?v=07b140124c"></script>
+<script src="/app.js?v=f6d11a2874"></script>
 </body>
 </html>
