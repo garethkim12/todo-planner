@@ -259,3 +259,54 @@ test('음력 → 양력: 되돌리기, 윤달 없는 해는 평달, 29일까지�
   assert.equal(c.date, L.addK(m29.start, 28));
   assert.equal(L.solarOf(1900, 1, 1, false), null);                                 // 범위 밖
 });
+
+test('공휴일: 2026·2027년은 규칙으로 계산해도 우주항공청 월력요항과 같다 (선거일만 빼고)', () => {
+  for (const Y of [2026, 2027]){
+    const off = Object.fromEntries(Object.entries(L.HOLI_OFFICIAL).filter(([k, v]) => k.startsWith(`${Y}-`) && !/선거/.test(v)));
+    assert.deepEqual(Object.fromEntries(Object.entries(L.calcHolidays(Y, {})).sort()), Object.fromEntries(Object.entries(off).sort()), `${Y}`);
+  }
+  assert.equal(L.holidaysOf(2026)['2026-06-03'], '지방선거');                         // 실제 쓰는 값은 월력요항 그대로
+});
+
+test('공휴일: 2014~2025년 실제 대체공휴일 21번을 맞히고, 없던 대체공휴일은 만들지 않는다', () => {
+  const SUBS = ['2014-09-10', '2015-09-29', '2016-02-10', '2017-01-30', '2017-10-06', '2018-05-07', '2018-09-26', '2019-05-06',
+    '2020-01-27', '2021-08-16', '2021-10-04', '2021-10-11', '2022-09-12', '2022-10-10', '2023-01-24', '2023-05-29',
+    '2024-02-12', '2024-05-06', '2025-03-03', '2025-05-06', '2025-10-08'];
+  const got = [];
+  for (let Y = 2014; Y <= 2025; Y++) for (const [k, v] of Object.entries(L.holidaysOf(Y))) if (v === '대체공휴일') got.push(k);
+  assert.deepEqual(got.sort(), SUBS);
+  assert.equal(L.holidaysOf(2025)['2025-05-05'], '어린이날·부처님오신날');              // 같은 날 겹치면 이름을 함께, 대체는 하루(5/6)
+  assert.equal(L.holidaysOf(2021)['2021-12-25'], '성탄절');                              // 성탄절 대체는 2023년부터
+  assert.equal(L.holidaysOf(2022)['2022-12-26'], undefined);
+  assert.equal(L.holidaysOf(2025)['2025-01-27'], '임시공휴일');                           // 지난 임시공휴일·선거일은 따로 적어 둠
+  assert.equal(L.holidaysOf(2024)['2024-04-10'], '국회의원선거');
+});
+
+test('공휴일: 2028년 이후도 계산 — 설날·추석·부처님오신날과 대체공휴일', () => {
+  const h = L.holidaysOf(2028);
+  assert.equal(h['2028-01-27'], '설날');                                                  // 한국 시간으로 1월 27일 (중국 설날은 26일)
+  assert.equal(h['2028-10-03'], '개천절·추석');
+  assert.equal(h['2028-10-05'], '대체공휴일');                                            // 추석 연휴가 개천절과 겹쳐 연휴 다음 평일
+  assert.equal(h['2028-05-02'], '부처님오신날');
+  assert.equal(Object.keys(h).length, 17);
+  const h29 = L.holidaysOf(2029);                                                         // 어린이날 토 → 5/7, 부처님오신날 일 → 5/21, 추석 일 → 9/24
+  assert.deepEqual(Object.keys(h29).filter(k => h29[k] === '대체공휴일').sort(), ['2029-05-07', '2029-05-21', '2029-09-24']);
+  assert.equal(L.holidaysOf(2033)['2033-07-18'], '대체공휴일');                          // 제헌절(일) 대체
+  assert.deepEqual(L.holidaysOf(2013), {});                                               // 범위 밖
+  assert.deepEqual(L.holidaysOf(2100), {});
+  assert.equal(L.holidaysOf(2030), L.holidaysOf('2030'));                                 // 해마다 한 번만 계산(같은 객체)
+});
+
+test('시간표 접기: 2시간 넘게 빈 시간은 한 줄로, 1시간 빈 시간과 지금 시각은 그대로', () => {
+  const items = [[600, 660], [840, 930], [1050, 1095], [1140, 1260]].map(([s, e]) => ({ s, e }));   // 10–11, 14–15:30, 17:30–18:15, 19–21
+  const sg = L.tlSegments(items, [570], 9, 22, 56, 34, true);                                         // 지금 9:30
+  assert.deepEqual(sg.map(g => [g.a, g.b, g.gap]), [[540, 660, false], [660, 840, true], [840, 1320, false]]);   // 11–14시만 접힘, 16시대는 남김
+  assert.equal(sg[2].y + sg[2].h, 112 + 34 + 448);                                                    // 728px → 594px
+  for (const m of [540, 600, 660, 700, 840, 1000, 1260, 1320]) assert.ok(Math.abs(L.tlMin(sg, L.tlY(sg, m)) - m) < 1e-9, `${m}`);
+  assert.equal(L.tlY(sg, 840), 146);                                                                  // 접힌 칸 바로 아래가 14:00
+  const full = L.tlSegments(items, [570], 9, 22, 56, 34, false);                                      // 펼치면 한 칸
+  assert.deepEqual(full.map(g => [g.a, g.b, g.h]), [[540, 1320, 728]]);
+  const keepNow = L.tlSegments(items, [750], 9, 22, 56, 34, true);                                    // 지금이 12:30이면 12시대는 접지 않음
+  assert.ok(!keepNow.some(g => g.gap && g.a <= 750 && 750 < g.b));
+  assert.equal(L.tlSegments([{ s: 600, e: 1260 }], [], 9, 22, 56, 34, true).some(g => g.gap), false); // 빈 시간이 없으면 접을 것도 없음
+});

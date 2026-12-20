@@ -173,7 +173,7 @@ svg{display:block}
 .hd.sun .num,.hd.holi .num{color:var(--red)}
 .hd.today .num{background:var(--hl);color:#1c1d24;opacity:1}
 .hn{flex-shrink:0;max-width:100%;font-size:13px;font-weight:500;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* 자리가 모자라면 줄이 아니라 아랫줄로 */
-.lun{flex:none;font-size:11px;font-weight:500;color:var(--ink2);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.lun{flex:none;font-size:12px;font-weight:500;color:var(--ink2);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .lun.l1{color:var(--ink);font-weight:800}
 .key .klun{font-size:11px;font-weight:800;color:var(--ink)}
 .dlun{font-size:13px;font-weight:600;color:var(--ink2);margin-left:2px;white-space:nowrap}
@@ -205,7 +205,7 @@ svg{display:block}
   .hd .num{font-size:14px;width:26px;height:26px}
   .hn,.tmore{display:none}
   .nrow{flex-wrap:wrap;justify-content:center;row-gap:0}
-  .lun{order:3;flex-basis:100%;text-align:center;font-size:10px;line-height:1.15}
+  .lun{order:3;flex-basis:100%;text-align:center;font-size:11px;line-height:1.15}
   .hd .tape{font-size:0;height:5px;width:100%;padding:0;border-radius:2px;clip-path:none;background:var(--tc)}
   .bar{height:5px;margin:1px 2px;padding:0;font-size:0;border-radius:3px;background:var(--cc);box-shadow:none;pointer-events:none}
   .bar.cl{margin-left:0}
@@ -421,7 +421,7 @@ dialog form{padding:22px;display:grid;gap:14px}
 dialog h2{margin:0;font-size:22px}
 dialog h3{margin:6px 0 0;font-size:16px}
 dialog label{display:grid;gap:6px;font-size:14px;font-weight:600}
-dialog label small{font-weight:500;color:var(--ink2)}
+dialog label small{font-size:13px;font-weight:500;color:var(--ink2)}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .seg{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:6px}
 .seg legend{font-size:14px;font-weight:600;padding:0;margin-bottom:6px}
@@ -598,6 +598,12 @@ label.ck input{width:20px;height:20px;flex:none;accent-color:var(--cover)}
 .rlog b{margin-right:6px}
 .tplg{display:grid;gap:4px}
 .tplg h3{margin:8px 0 2px;font-size:14px;color:var(--ink2)}
+.tph{display:flex;align-items:center;gap:10px;margin-top:10px}
+.tph h3{margin:0;flex:1}
+.tph .btn b{font-family:var(--num);margin-left:2px;color:var(--cobalt)}
+.tpok{font-size:13px;font-weight:600;color:var(--ok)}
+.tpl button.has{border-style:solid;border-color:var(--rule);color:var(--ink2);display:inline-flex;align-items:center;gap:6px}
+.tpl button.has svg{width:13px;height:13px;color:var(--ok)}
 .tpl{display:flex;flex-wrap:wrap;gap:8px}
 .tpl button{min-height:42px;padding:0 14px;border-radius:999px;border:1.5px dashed var(--rule2);font-size:14px;font-weight:600}
 .tpl button:hover{border-style:solid;border-color:var(--cobalt)}
@@ -649,6 +655,22 @@ label.ck input{width:20px;height:20px;flex:none;accent-color:var(--cover)}
 .tlg2{position:relative;margin:14px 0 6px}
 .hlx{position:absolute;left:52px;right:0;border-top:1px solid var(--rule)}
 .hlx.half{border-top-style:dashed;opacity:.7}
+.motto{display:flex;align-items:flex-start;gap:8px;margin:2px 0 14px;padding:10px 6px 10px 14px;border-radius:14px;background:var(--paper2);font-size:15px;font-weight:500;line-height:1.5}
+.motto .mq{flex:none;font-family:var(--num);font-weight:800;font-size:28px;line-height:.85;color:var(--cobalt)}
+.motto .mt{flex:1;min-width:0;padding-top:1px}
+.motto small{font-size:12px;font-weight:600;color:var(--ink2);white-space:nowrap}
+.motto .mnext{flex:none;width:40px;height:40px;margin:-8px 0 -8px 0;display:grid;place-items:center;border-radius:50%;color:var(--ink2)}
+.motto .mnext svg{width:16px;height:16px}
+.motto .mnext:hover{background:var(--rule);color:var(--ink)}
+.mine{list-style:none;margin:6px 0 8px;padding:0}
+.mine li{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--rule)}
+.mine li span{flex:1;min-width:0;font-weight:500}
+.mine li.muted{color:var(--ink2);font-size:14px;border:0}
+.tlgap{position:absolute;left:52px;right:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1.5px dashed var(--rule2);border-radius:10px;background:var(--paper2);color:var(--ink2);font-size:13px;font-weight:600;box-sizing:border-box}
+.tlgap b{font-family:var(--num);font-variant-numeric:tabular-nums;color:var(--ink);font-weight:700}
+.tlgap:hover{border-color:var(--cobalt);color:var(--ink)}
+.tlbar{display:flex;justify-content:flex-end;margin:2px 0 -6px}
+.tlbar .link{font-size:13px;min-height:32px}
 .hxl{position:absolute;left:0;width:46px;font:600 13px/18px var(--num);font-variant-numeric:tabular-nums;color:var(--ink2);transform:translateY(-9px)}
 .tb{--cc:var(--cx);--col:0;--cols:1;position:absolute;z-index:1;left:calc(56px + (100% - 56px) * var(--col) / var(--cols));width:calc((100% - 56px) / var(--cols) - 3px);display:flex;align-items:flex-start;border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--cc) 16%,var(--paper));box-shadow:inset 4px 0 0 var(--cc);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .tb:hover{background:color-mix(in srgb,var(--cc) 24%,var(--paper))}
@@ -725,6 +747,7 @@ button{touch-action:manipulation}
   .brand{font-size:14px}
   .ttl .mm{font-size:36px}
   .cover.art{--pb:34px}
+  .motto .mnext{width:44px;height:44px;margin:-10px -2px -10px 0}
   .cvart{top:auto;left:calc(-1 * var(--px));width:auto;height:31px;-webkit-mask-image:linear-gradient(transparent,#000 30%);mask-image:linear-gradient(transparent,#000 30%)}
   .sheet[data-v=day] .board{display:none}
   .sheet:not([data-v=day]) .day{display:none}
@@ -947,7 +970,7 @@ button{touch-action:manipulation}
       <label><input type="radio" name="sWs" value="0"><span>일요일</span></label>
       <label><input type="radio" name="sWs" value="1"><span>월요일</span></label>
     </fieldset>
-    <label class="ck"><input type="checkbox" id="sHol">공휴일 표시 <small>2026–2027년, 우주항공청 월력요항 기준</small></label>
+    <label class="ck"><input type="checkbox" id="sHol"><span>공휴일 표시 <small id="sHolS">2026·2027년은 우주항공청 월력요항 기준, 다른 해는 규칙으로 계산해요 (2028년부터는 선거일·임시공휴일이 빠져요)</small></span></label>
     <label class="ck"><input type="checkbox" id="sLun"><span>달력에 음력 날짜 보기 <small id="sLunS">칸마다 작게(11.12), 음력 1일은 진하게</small></span></label>
     <label class="ck"><input type="checkbox" id="sArt"><span>표지에 계절 그림 보기 <small>보는 달을 따라 바뀌어요. 이 기기에만 적용돼요(휴대폰은 표지가 조금 높아져요)</small></span></label>
     <h3>분류</h3>
@@ -956,6 +979,11 @@ button{touch-action:manipulation}
     <h3>루틴</h3>
     <fieldset class="seg" id="sStamp"><legend>루틴을 마치면 찍히는 도장</legend></fieldset>
     <label class="ck"><input type="checkbox" id="sVib"><span>짧게 진동 <small>루틴 도장을 다 찍을 때, 시간표 블록을 꾹 눌러 잡을 때 (안드로이드 휴대폰)</small></span></label>
+    <h3>오늘의 한 줄</h3>
+    <label class="ck"><input type="checkbox" id="sMotto"><span>하루 화면에 오늘의 한 줄 보기 <small>날마다 바뀌는 짧은 글귀예요. 루틴을 다 한 날이나 주요 날짜가 가까우면 그에 맞는 문장이 나와요</small></span></label>
+    <p class="hint" id="sMineH">내 다짐: 직접 적은 문장이 이틀에 한 번꼴로 섞여 나와요 (20개까지, 여러 기기에서 함께 써요)</p>
+    <ul class="mine" id="sMine" aria-labelledby="sMineH"></ul>
+    <div class="qa"><input id="sMineIn" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="예: 하루 한 문제라도 꼭 풀기" aria-label="내 다짐 적기"><button type="button" class="btn sm" id="sMineAdd">추가</button></div>
     <div id="sCloud" hidden>
       <h3>여러 기기에서 쓰기</h3>
       <p class="muted" id="sCloudP" style="margin:0 0 8px;font-size:14px"></p>
@@ -1038,7 +1066,7 @@ button{touch-action:manipulation}
       <li><b>하루</b>그날의 할 일, 루틴 도장, 하루 메모와 기분. 맨 위 숫자 칸(할 일·루틴·밀린 할 일·D-day)을 누르면 그 묶음으로 내려가요.</li>
       <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요. 칸의 작은 글씨(11.12)는 음력 날짜예요(설정에서 끄기). 맨 위 표지 그림은 보는 달의 계절을 따라 바뀌어요(설정에서 끄기). 주요 날짜는 음력으로도 적을 수 있고, 매년 반복하면 해마다 양력 날짜를 알아서 맞춰요.</li>
       <li><b>주간</b>한 주의 계획표, 진척도 그래프, 루틴 체크표.</li>
-      <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴. 루틴 이름을 누르면 펼쳐지고, 위로·아래로(같은 시간대 안에서 순서 바꾸기)·수정·삭제를 할 수 있어요.</li>
+      <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴(시험 준비·취업 준비 같은 묶음은 ‘묶음으로 추가’로 한 번에, 이미 있는 루틴은 ✓ 표시). 루틴 이름을 누르면 펼쳐지고, 위로·아래로(같은 시간대 안에서 순서 바꾸기)·수정·삭제를 할 수 있어요.</li>
     </ul>
     <h3>루틴 신호등</h3>
     <ul class="hlist lamps">
@@ -1091,6 +1119,6 @@ button{touch-action:manipulation}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" hidden></div>
 
-<script src="/app.js?v=0ec7e2a82b"></script>
+<script src="/app.js?v=eb99d2fbae"></script>
 </body>
 </html>
