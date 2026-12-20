@@ -198,3 +198,64 @@ test('저장 형식 3: 칸끼리 어긋난 값을 바로잡는다 (이번에 고
   assert.equal(kept.includes(L.addK('2020-01-01', 3099)), true);
   assert.equal(kept.includes('2020-01-01'), false);
 });
+
+// ---------- 음력 (v3.4) ----------
+// 2020~2030년 설날·부처님오신날·추석 (월력요항 날짜) — 음력 1/1, 4/8, 8/15와 맞아야 한다
+const LUNAR_KNOWN = {
+  '1/1': ['2020-01-25', '2021-02-12', '2022-02-01', '2023-01-22', '2024-02-10', '2025-01-29', '2026-02-17', '2027-02-07', '2028-01-27', '2029-02-13', '2030-02-03'],
+  '4/8': ['2020-04-30', '2021-05-19', '2022-05-08', '2023-05-27', '2024-05-15', '2025-05-05', '2026-05-24', '2027-05-13', '2028-05-02', '2029-05-20', '2030-05-09'],
+  '8/15': ['2020-10-01', '2021-09-21', '2022-09-10', '2023-09-29', '2024-09-17', '2025-10-06', '2026-09-25', '2027-09-15', '2028-10-03', '2029-09-22', '2030-09-12']
+};
+
+test('음력: 이 Node에서 쓸 수 있고, 설날·부처님오신날·추석 33개가 맞다', () => {
+  assert.equal(L.LUNAR_OK, true);
+  for (const [md, ds] of Object.entries(LUNAR_KNOWN)) for (const d of ds){
+    const l = L.lunarOf(d);
+    assert.equal(`${l.m}/${l.d}`, md, d);
+    assert.equal(l.leap, false, d);
+    assert.equal(l.y, +d.slice(0, 4), d);
+  }
+  assert.equal(L.lunarOf('2027-02-06').m, 12);                                       // 2027년 설날 전날은 음력 12월 30일
+  assert.equal(L.lunarOf('2027-02-06').d, 30);
+  assert.equal(L.lunarOf('2027-02-06').y, 2026);                                     // 아직 2026 음력 해
+});
+
+test('음력: 윤달 (2023 윤2월, 2025 윤6월, 2028 윤5월)과 글자', () => {
+  assert.deepEqual(L.lunarOf('2023-03-22'), { y: 2023, m: 2, d: 1, leap: true });
+  assert.deepEqual(L.lunarOf('2025-07-25'), { y: 2025, m: 6, d: 1, leap: true });
+  assert.deepEqual(L.lunarOf('2028-06-23'), { y: 2028, m: 5, d: 1, leap: true });
+  assert.equal(L.lunarLabel(L.lunarOf('2025-07-25')), '윤6.1');
+  assert.equal(L.lunarText(L.lunarOf('2026-12-20')), '음력 11월 12일');
+  assert.equal(L.lunarOf('2026-02-30'), null);                                       // 없는 날
+});
+
+test('음력 해의 달 목록: 12~13달, 29·30일, 354일 안팎', () => {
+  for (let y = 2020; y <= 2030; y++){
+    const ms = L.lunarYear(y);
+    const days = ms.reduce((s, x) => s + x.len, 0);
+    const leaps = ms.filter(x => x.leap).length;
+    assert.ok(ms.length === 12 + leaps && leaps <= 1, `${y}: ${ms.length}달`);
+    assert.ok(ms.every(x => x.len === 29 || x.len === 30), `${y}`);
+    assert.ok(leaps ? days >= 383 && days <= 385 : days >= 353 && days <= 356, `${y}: ${days}일`);
+    assert.equal(ms[0].start, LUNAR_KNOWN['1/1'][y - 2020]);                           // 첫 달 1일 = 그해 설날
+  }
+  assert.deepEqual(L.lunarYear(2025).filter(x => x.leap).map(x => x.m), [6]);
+});
+
+test('음력 → 양력: 되돌리기, 윤달 없는 해는 평달, 29일까지인 달은 29일', () => {
+  // 2025~2027년 모든 날: 양력 → 음력 → 양력이 제자리
+  for (let k = '2025-01-01'; k <= '2027-12-31'; k = L.addK(k, 1)){
+    const l = L.lunarOf(k);
+    assert.equal(L.solarOf(l.y, l.m, l.d, l.leap), k, k);
+  }
+  assert.equal(L.solarOf(2026, 1, 1, false), '2026-02-17');
+  assert.equal(L.solarOf(2025, 6, 1, true), '2025-07-25');                          // 윤6월 1일
+  const i = L.solarInfo(2026, 6, 1, true);                                          // 2026년엔 윤6월이 없다 → 평달 6월
+  assert.equal(i.leapMissing, true);
+  assert.equal(i.date, L.solarOf(2026, 6, 1, false));
+  const m29 = L.lunarYear(2026).find(x => x.len === 29 && !x.leap);                  // 29일까지인 달의 30일 → 29일
+  const c = L.solarInfo(2026, m29.m, 30, false);
+  assert.equal(c.clamped, true);
+  assert.equal(c.date, L.addK(m29.start, 28));
+  assert.equal(L.solarOf(1900, 1, 1, false), null);                                 // 범위 밖
+});

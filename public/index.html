@@ -152,13 +152,20 @@ svg{display:block}
 .cell.sel{box-shadow:inset 0 0 0 2px var(--cobalt)}
 .cell.drop{background:var(--hlband);box-shadow:inset 0 0 0 2px var(--hl)}
 .hd{grid-row:1;z-index:1;pointer-events:none;padding:5px 6px 3px;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
-.nrow{display:flex;align-items:center;gap:5px;max-width:100%}
+.nrow{display:flex;flex-wrap:wrap;align-items:center;gap:1px 5px;max-width:100%}
 .hd .num{font-family:var(--num);font-weight:700;font-size:15px;width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:50%}
 .hd.out .num{color:var(--ink2);font-weight:500}
 .hd.sat .num{color:var(--cobalt)}
 .hd.sun .num,.hd.holi .num{color:var(--red)}
 .hd.today .num{background:var(--hl);color:#1c1d24;opacity:1}
-.hn{font-size:13px;font-weight:500;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hn{flex-shrink:0;max-width:100%;font-size:13px;font-weight:500;color:var(--red);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* 자리가 모자라면 줄이 아니라 아랫줄로 */
+.lun{flex:none;font-size:11px;font-weight:500;color:var(--ink2);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.lun.l1{color:var(--ink);font-weight:800}
+.key .klun{font-size:11px;font-weight:800;color:var(--ink)}
+.dlun{font-size:13px;font-weight:600;color:var(--ink2);margin-left:2px;white-space:nowrap}
+.elun{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:8px 10px;align-items:end}
+.elun .ck,.elun .hint{grid-column:1/-1;margin:0}
+.elun[hidden]{display:none}
 .dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--ink2)}
 .tmore{font-size:13px;color:var(--ink2);font-weight:600}
 .tape{--tc:var(--cx);display:block;max-width:100%;font-size:13px;line-height:20px;padding:0 10px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--tc) 36%,var(--paper)) 0 5px,color-mix(in srgb,var(--tc) 24%,var(--paper)) 5px 10px);clip-path:polygon(0 0,100% 0,calc(100% - 4px) 25%,100% 50%,calc(100% - 4px) 75%,100% 100%,0 100%,4px 75%,0 50%,4px 25%)}
@@ -183,6 +190,8 @@ svg{display:block}
   .hd{padding:4px 2px 2px;align-items:center}
   .hd .num{font-size:14px;width:26px;height:26px}
   .hn,.tmore{display:none}
+  .nrow{flex-wrap:wrap;justify-content:center;row-gap:0}
+  .lun{order:3;flex-basis:100%;text-align:center;font-size:10px;line-height:1.15}
   .hd .tape{font-size:0;height:5px;width:100%;padding:0;border-radius:2px;clip-path:none;background:var(--tc)}
   .bar{height:5px;margin:1px 2px;padding:0;font-size:0;border-radius:3px;background:var(--cc);box-shadow:none;pointer-events:none}
   .bar.cl{margin-left:0}
@@ -844,9 +853,17 @@ button{touch-action:manipulation}
   <form id="eform" novalidate>
     <h2 id="edlgT">주요 날짜 추가</h2>
     <label>이름<input id="eTitle" maxlength="100" autocomplete="off" enterkeyhint="done" placeholder="예: 엄마 생신, 자격증 시험" required></label>
-    <label>날짜<input type="date" id="eDate" required></label>
+    <fieldset class="seg" id="eCal"><legend>날짜 기준</legend><label><input type="radio" name="eCal" value="solar"><span>양력</span></label><label><input type="radio" name="eCal" value="lunar"><span>음력</span></label></fieldset>
+    <label id="eDateL">날짜<input type="date" id="eDate" required></label>
+    <div class="elun" id="eLunBox" hidden>
+      <label>음력 해<input type="number" id="eLY" min="1901" max="2099" step="1" inputmode="numeric"></label>
+      <label>월<select id="eLM"></select></label>
+      <label>일<select id="eLD"></select></label>
+      <label class="ck"><input type="checkbox" id="eLeap"><span>윤달</span></label>
+      <p class="hint" id="eLunTxt" aria-live="polite"></p>
+    </div>
     <fieldset class="seg" id="eTypes"><legend>종류</legend></fieldset>
-    <label class="ck"><input type="checkbox" id="eYearly">매년 반복 (생일, 기념일)</label>
+    <label class="ck"><input type="checkbox" id="eYearly"><span id="eYearlyT">매년 반복 (생일, 기념일)</span></label>
     <label>메모<textarea id="eMemo" rows="2" maxlength="2000"></textarea></label>
     <p class="err" id="eErr" role="alert"></p>
     <div class="dact">
@@ -914,6 +931,7 @@ button{touch-action:manipulation}
       <label><input type="radio" name="sWs" value="1"><span>월요일</span></label>
     </fieldset>
     <label class="ck"><input type="checkbox" id="sHol">공휴일 표시 <small>2026–2027년, 우주항공청 월력요항 기준</small></label>
+    <label class="ck"><input type="checkbox" id="sLun"><span>달력에 음력 날짜 보기 <small id="sLunS">칸마다 작게(11.12), 음력 1일은 진하게</small></span></label>
     <h3>분류</h3>
     <ul class="cats" id="sCats"></ul>
     <div><button type="button" class="btn sm" id="sAddCat">분류 추가</button></div>
@@ -1000,7 +1018,7 @@ button{touch-action:manipulation}
     <h3>네 가지 화면</h3>
     <ul class="hlist">
       <li><b>하루</b>그날의 할 일, 루틴 도장, 하루 메모와 기분. 맨 위 숫자 칸(할 일·루틴·밀린 할 일·D-day)을 누르면 그 묶음으로 내려가요.</li>
-      <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요.</li>
+      <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요. 칸의 작은 글씨(11.12)는 음력 날짜예요(설정에서 끄기). 주요 날짜는 음력으로도 적을 수 있고, 매년 반복하면 해마다 양력 날짜를 알아서 맞춰요.</li>
       <li><b>주간</b>한 주의 계획표, 진척도 그래프, 루틴 체크표.</li>
       <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴. 루틴 이름을 누르면 펼쳐지고, 위로·아래로(같은 시간대 안에서 순서 바꾸기)·수정·삭제를 할 수 있어요.</li>
     </ul>
@@ -1055,6 +1073,6 @@ button{touch-action:manipulation}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" hidden></div>
 
-<script src="/app.js?v=679e934dae"></script>
+<script src="/app.js?v=0fe5a865e4"></script>
 </body>
 </html>

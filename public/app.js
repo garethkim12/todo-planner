@@ -338,7 +338,69 @@ function timeFields(v){
   return { at, dur, rrule, doneOn: dateMap(v.doneOn, 3000), skip: dateMap(v.skip, 1000), remind, inbox, updatedAt: Number(v.updatedAt) > 0 ? Number(v.updatedAt) : 0 };
 }
 
-return { SCHEMA, addK, isK, wdOf, gapK, clockToMin, fmtClock, fmtDur, endClock, parseQuick, layoutBlocks, parseRrule, buildRrule, occurrences, describeRrule, timeFields, RRULE_RE };
+/* ---------- 음력 (한국 음력: 브라우저에 들어 있는 Intl 'dangi' 달력) ----------
+   표를 따로 넣지 않는다. 지원하지 않는 브라우저면 LUNAR_OK = false → 화면에서 음력 기능을 숨긴다.
+   y: 음력 해(그해 설날이 든 양력 연도), m: 1~12, d: 1~30, leap: 윤달 */
+let lunarFmt = null;
+try {
+  const f = new Intl.DateTimeFormat('ko-KR-u-ca-dangi', { timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric' });
+  if (f.resolvedOptions().calendar === 'dangi') lunarFmt = f;
+} catch (e){ lunarFmt = null; }
+const LUN = new Map();                              // 'YYYY-MM-DD' → { y, m, d, leap }
+function lunarOf(k){
+  if (!lunarFmt || !isK(k)) return null;
+  const hit = LUN.get(k);
+  if (hit) return hit;
+  const p = {};
+  for (const x of lunarFmt.formatToParts(new Date(k + 'T00:00:00Z'))) p[x.type] = x.value;
+  const ms = String(p.month || '');
+  const v = { y: +(p.relatedYear || p.year), m: parseInt(ms.replace(/\D/g, ''), 10), d: parseInt(p.day, 10), leap: /윤|bis/i.test(ms) };
+  if (!(v.m >= 1 && v.m <= 12 && v.d >= 1 && v.d <= 30 && v.y > 0)) return null;
+  if (LUN.size > 6000) LUN.clear();
+  LUN.set(k, v);
+  return v;
+}
+// 브라우저가 dangi를 알고, 알려진 날(2026년 설날, 2025년 윤6월 1일)을 맞게 읽을 때만 쓴다
+const LUNAR_OK = (() => {
+  const a = lunarOf('2026-02-17'), b = lunarOf('2025-07-25');
+  return !!(a && b && a.m === 1 && a.d === 1 && !a.leap && b.m === 6 && b.d === 1 && b.leap);
+})();
+const LY = new Map();
+// 음력 해 Y의 달 목록 [{ m, leap, start(그달 1일의 양력), len(29|30) }]: 설날(양력 1월 21일~2월 20일)부터 다음 설날 전날까지
+function lunarYear(Y){
+  if (!LUNAR_OK || !(Y >= 1901 && Y <= 2099)) return [];
+  if (LY.has(Y)) return LY.get(Y);
+  let s = null;
+  for (let k = `${Y}-01-21`, i = 0; i < 32; i++, k = addK(k, 1)){
+    const l = lunarOf(k);
+    if (l && l.m === 1 && l.d === 1 && !l.leap){ s = k; break; }
+  }
+  const out = [];
+  while (s && out.length < 14){
+    const a = lunarOf(s);
+    let nx = addK(s, 29), b = lunarOf(nx);
+    if (!b || b.d !== 1){ nx = addK(s, 30); b = lunarOf(nx); }
+    if (!a || !b || b.d !== 1) break;
+    out.push({ m: a.m, leap: a.leap, start: s, len: gapK(s, nx) });
+    if (b.m === 1 && !b.leap) break;                 // 다음 해 설날에 닿음
+    s = nx;
+  }
+  LY.set(Y, out);
+  return out;
+}
+// 음력 → 양력 (실제로 어떻게 셌는지도): 그해에 그 윤달이 없으면 평달로, 그달이 29일까지면 29일로 센다
+function solarInfo(Y, m, d, leap){
+  const ms = lunarYear(Y);
+  const lm = leap ? ms.find(x => x.m === m && x.leap) : null, mo = lm || ms.find(x => x.m === m && !x.leap);
+  if (!mo || !(d >= 1 && d <= 30)) return null;
+  return { date: addK(mo.start, Math.min(d, mo.len) - 1), leapMissing: !!leap && !lm, clamped: d > mo.len, len: mo.len };
+}
+const solarOf = (Y, m, d, leap) => { const i = solarInfo(Y, m, d, leap); return i ? i.date : null; };
+const lunarLabel = l => l ? `${l.leap ? '윤' : ''}${l.m}.${l.d}` : '';          // 달력 칸: 11.12, 윤6.1
+const lunarText = l => l ? `음력 ${l.leap ? '윤' : ''}${l.m}월 ${l.d}일` : '';   // 음력 11월 12일
+
+return { SCHEMA, addK, isK, wdOf, gapK, clockToMin, fmtClock, fmtDur, endClock, parseQuick, layoutBlocks, parseRrule, buildRrule, occurrences, describeRrule, timeFields, RRULE_RE,
+  LUNAR_OK, lunarOf, lunarYear, solarInfo, solarOf, lunarLabel, lunarText };
 })();
 /* [PL-END] */
 
@@ -370,7 +432,7 @@ const PRIO = { h: '높음', m: '보통', l: '낮음' };
 const PRIO_ORDER = { h: 0, m: 1, l: 2, '': 3 };
 const STATE_TXT = { done: '완료', late: '지연', doing: '진행 중', todo: '시작 전' };
 const defaults = () => ({
-  kind: 'settings', weekStart: 0, holidays: true, introDone: false, lastCat: 'work', stamp: 'check', lastBackup: '', vibrate: true, movedHide: false,
+  kind: 'settings', weekStart: 0, holidays: true, introDone: false, lastCat: 'work', stamp: 'check', lastBackup: '', vibrate: true, movedHide: false, lunar: true,
   cats: [{ id: 'work', name: '업무', c: 0 }, { id: 'study', name: '공부', c: 1 }, { id: 'life', name: '개인', c: 2 }, { id: 'health', name: '건강', c: 3 }]
 });
 // ---- 루틴 (마이루틴 벤치마킹) ----
@@ -461,9 +523,14 @@ function normEvent(v){
   return {
     kind: 'event', id: str(v.id, 64) || uid(), title: str(v.title, 100) || '(이름 없음)',
     date: isK(v.date) ? v.date : S.today, type: Object.hasOwn(EV_TYPES, v.type) ? v.type : '기타',
-    yearly: !!v.yearly, memo: str(v.memo, 2000), sample: !!v.sample
+    yearly: !!v.yearly, memo: str(v.memo, 2000), sample: !!v.sample,
+    // 음력 주요 날짜: date는 첫 회(양력), lunar는 사람이 고른 음력 월·일·윤달 (지원 안 되는 기기를 거쳐도 지워지지 않게 늘 남긴다)
+    cal: v.cal === 'lunar' && lunOk(v.lunar) ? 'lunar' : 'solar',
+    lunar: v.cal === 'lunar' && lunOk(v.lunar) ? { m: +v.lunar.m, d: +v.lunar.d, leap: !!v.lunar.leap } : null
   };
 }
+const lunOk = l => !!l && Number.isInteger(+l.m) && +l.m >= 1 && +l.m <= 12 && Number.isInteger(+l.d) && +l.d >= 1 && +l.d <= 30;
+const lunEvText = e => `음력 ${e.lunar.leap ? '윤' : ''}${e.lunar.m}월 ${e.lunar.d}일`;
 function normSet(v){
   const d = defaults();
   if (!v || typeof v !== 'object') return d;
@@ -477,6 +544,7 @@ function normSet(v){
   d.lastBackup = isK(v.lastBackup) ? v.lastBackup : '';
   d.vibrate = v.vibrate !== false;
   d.movedHide = !!v.movedHide;
+  d.lunar = v.lunar !== false;
   return d;
 }
 // 루틴: log는 날짜별 기록 { n: 한 횟수, rest: 쉼, memo: 짧은 메모 }
@@ -798,9 +866,20 @@ function lastBelow100(t){
 const catOf = id => S.set.cats.find(c => c.id === id);
 const catVar = c => c ? `var(--c${c.c})` : 'var(--cx)';
 const evColor = e => EV_TYPES[e.type] >= 0 ? `var(--c${EV_TYPES[e.type]})` : 'var(--cx)';
-const evOn = d => eventsAll().filter(e => e.date === d || (e.yearly && e.date < d && e.date.slice(5) === d.slice(5)));
+// 매년 반복: 양력은 같은 월·일, 음력은 그날의 음력 해에서 센 날(윤달·29일 처리 포함)과 같을 때
+const lunarHit = (e, d) => { const l = PL.lunarOf(d); return !!l && l.m === e.lunar.m && PL.solarOf(l.y, e.lunar.m, e.lunar.d, e.lunar.leap) === d; };
+const evOn = d => eventsAll().filter(e => e.date === d || (e.yearly && e.date < d && (e.cal === 'lunar' ? lunarHit(e, d) : e.date.slice(5) === d.slice(5))));
 function nextOcc(e){
   if (!e.yearly || e.date >= S.today) return e.date;
+  if (e.cal === 'lunar'){
+    const l = PL.lunarOf(S.today);
+    if (!l) return null;
+    for (let y = l.y - 1; y < l.y + 9; y++){
+      const k = PL.solarOf(y, e.lunar.m, e.lunar.d, e.lunar.leap);
+      if (k && k >= S.today && k > e.date) return k;
+    }
+    return null;
+  }
   for (let y = +S.today.slice(0, 4); y < +S.today.slice(0, 4) + 9; y++){
     const k = y + e.date.slice(4);
     if (isK(k) && k >= S.today) return k;
@@ -1375,11 +1454,11 @@ function renderMonth(){
     h += `<div class="wk" style="grid-template-rows:auto repeat(${shown},var(--lh)) minmax(var(--lh),1fr)">`;
     h += `<button class="wl" data-act="week" data-d="${ws}" title="이 주를 주간 플랜으로 펼치기" aria-label="${w + 1}주 주간 플랜 펼치기">${w + 1}주${IC.unfold}</button>`;
     for (let i = 0; i < 7; i++){
-      const d = addK(ws, i), hol = holiday(d), evs = evOn(d);
+      const d = addK(ws, i), hol = holiday(d), evs = evOn(d), lu = S.set.lunar ? PL.lunarOf(d) : null;
       const cls = [d.slice(0, 7) !== first.slice(0, 7) && 'out', d === S.today && 'today', d === S.sel && 'sel', dayCls(d)].filter(Boolean).join(' ');
       const n = ts.filter(t => activeOn(t, d)).length, lt = dayLight(d);
       h += `<button class="cell ${cls}" style="grid-column:${i + 2}" data-act="sel" data-d="${d}" aria-label="${ariaDay(d, n, hol, evs, lt)}"></button>`;
-      h += `<div class="hd ${cls}" style="grid-column:${i + 2}"><span class="nrow"><span class="num">${+d.slice(8)}</span>${hol ? `<span class="hn">${esc(hol)}</span>` : ''}${noteDays.has(d) ? '<i class="dot"></i>' : ''}</span>${lt && lt.k !== 'n' ? `<i class="lamp ${lt.k}"></i>` : ''}`
+      h += `<div class="hd ${cls}" style="grid-column:${i + 2}"><span class="nrow"><span class="num">${+d.slice(8)}</span>${lu ? `<span class="lun${lu.d === 1 ? ' l1' : ''}">${PL.lunarLabel(lu)}</span>` : ''}${hol ? `<span class="hn">${esc(hol)}</span>` : ''}${noteDays.has(d) ? '<i class="dot"></i>' : ''}</span>${lt && lt.k !== 'n' ? `<i class="lamp ${lt.k}"></i>` : ''}`
         + evs.slice(0, 2).map(e => `<span class="tape" style="--tc:${evColor(e)}" title="${esc(e.title)}">${esc(e.title)}</span>`).join('')
         + (evs.length > 2 ? `<span class="tmore">+${evs.length - 2}</span>` : '') + `</div>`;
     }
@@ -1397,13 +1476,14 @@ function renderMonth(){
     }
     h += `</div>`;
   }
-  h += `<div class="key" aria-hidden="true"><span><i class="kb"></i>할 일 기간</span><span><i class="tape kt"></i>주요 날짜</span><span><i class="kh"></i>오늘</span><span><i class="lamp g"></i><i class="lamp y"></i><i class="lamp r"></i>루틴 신호등(다 함, 일부, 못 함)</span><span>왼쪽 주 번호를 누르면 주간 플랜이 펼쳐져요</span></div>`;
+  h += `<div class="key" aria-hidden="true"><span><i class="kb"></i>할 일 기간</span><span><i class="tape kt"></i>주요 날짜</span><span><i class="kh"></i>오늘</span>${S.set.lunar && PL.LUNAR_OK ? '<span><b class="klun">11.1</b>음력 날짜 (1일은 진하게)</span>' : ''}<span><i class="lamp g"></i><i class="lamp y"></i><i class="lamp r"></i>루틴 신호등(다 함, 일부, 못 함)</span><span>왼쪽 주 번호를 누르면 주간 플랜이 펼쳐져요</span></div>`;
   $board.innerHTML = `<div class="month" role="group" aria-label="${y}년 ${m}월 달력">${h}</div>`;
 }
 function ariaDay(d, n, hol, evs, lt){
   let s = `${+d.slice(5, 7)}월 ${+d.slice(8)}일 ${WD[wdOf(d)]}요일`;
   if (d === S.today) s += ', 오늘';
   if (hol) s += ', ' + hol;
+  if (S.set.lunar && PL.lunarOf(d)) s += ', ' + PL.lunarText(PL.lunarOf(d));
   if (evs.length) s += ', 주요 날짜 ' + evs.map(e => e.title).join(', ');
   s += n ? `, 할 일 ${n}개` : ', 할 일 없음';
   if (lt) s += `, 루틴 ${lt.txt} ${lt.done}/${lt.total}`;
@@ -1685,7 +1765,7 @@ function renderDay(force){
   dayStale = false;
   const d = S.sel, T = S.today, dd = gap(T, d), hol = holiday(d);
   const rel = dd === 0 ? '오늘' : dd === 1 ? '내일' : dd === -1 ? '어제' : dd > 0 ? `${dd}일 후` : `${-dd}일 전`;
-  let h = `<header class="dh"><div class="dnum">${+d.slice(8)}</div><div><div class="dline">${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${WD[wdOf(d)]}요일</div><span class="rel ${dd === 0 ? 'is-today' : ''}">${rel}</span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}</div></header>`;
+  let h = `<header class="dh"><div class="dnum">${+d.slice(8)}</div><div><div class="dline">${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${WD[wdOf(d)]}요일</div><span class="rel ${dd === 0 ? 'is-today' : ''}">${rel}</span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${PL.lunarOf(d) ? `<span class="dlun">${PL.lunarText(PL.lunarOf(d))}</span>` : ''}</div></header>`;
   if (!S.ready){ $day.innerHTML = h + '<p class="empty">저장된 기록을 불러오는 중이에요.</p>'; return; }
   if (S.sample) h += `<div class="banner"><p>지금 보이는 항목은 둘러보기용 예시예요. 할 일, 루틴, 주요 날짜를 직접 추가하면 예시는 사라지고, 그때부터 저장됩니다.</p><button class="btn sm" data-act="hide-sample">예시 지우고 시작</button></div>`;
   if (S.note) h += `<div class="banner note" role="status"><p>${esc(S.note)}</p>${S.noteAct === 'cloud' ? '<button class="btn sm" data-act="cloud">기기 연결 관리</button>' : '<button class="btn sm" data-act="help">저장 방식 보기</button>'}</div>`;
@@ -1710,7 +1790,7 @@ function renderDay(force){
   </nav>`;
   // 그날의 주요 날짜 (테이프)
   const evs = evOn(d);
-  if (evs.length) h += `<section class="sec"><h3>주요 날짜<button class="link" data-act="ev-new">추가</button></h3><ul class="evl">${evs.map(e => `<li class="evr"><span class="tape" style="--tc:${evColor(e)}">${esc(e.title)}</span><span class="muted" style="font-size:14px">${esc(e.type)}${e.yearly ? ', 매년' : ''}</span><button class="link" data-act="ev-edit" data-id="${esc(e.id)}">수정</button>${e.memo ? `<p>${esc(e.memo)}</p>` : ''}</li>`).join('')}</ul></section>`;
+  if (evs.length) h += `<section class="sec"><h3>주요 날짜<button class="link" data-act="ev-new">추가</button></h3><ul class="evl">${evs.map(e => `<li class="evr"><span class="tape" style="--tc:${evColor(e)}">${esc(e.title)}</span><span class="muted" style="font-size:14px">${esc(e.type)}${e.yearly ? ', 매년' : ''}${e.cal === 'lunar' ? ', ' + lunEvText(e) : ''}</span><button class="link" data-act="ev-edit" data-id="${esc(e.id)}">수정</button>${e.memo ? `<p>${esc(e.memo)}</p>` : ''}</li>`).join('')}</ul></section>`;
 
   h += routineBlock(d);
 
@@ -1731,7 +1811,7 @@ function renderDay(force){
     <textarea id="memo" data-d="${d}" rows="3" placeholder="오늘의 메모, 회고, 떠오른 생각">${esc(memo.text || '')}</textarea></section>`;
   h += `<section class="sec" id="secDday"><h3>다가오는 D-day<button class="link" data-act="ev-new">주요 날짜 추가</button></h3>${up.length ? `<ul class="dday">${up.map(x => {
     const n = gap(T, x.d);
-    return `<li><button data-act="sel" data-d="${x.d}"><span class="dd">${n === 0 ? 'D-day' : 'D-' + n}</span><span class="tape" style="--tc:${evColor(x.e)}">${esc(x.e.title)}</span><span class="muted">${mdw(x.d)}</span></button></li>`;
+    return `<li><button data-act="sel" data-d="${x.d}"><span class="dd">${n === 0 ? 'D-day' : 'D-' + n}</span><span class="tape" style="--tc:${evColor(x.e)}">${esc(x.e.title)}</span><span class="muted">${mdw(x.d)}${x.e.cal === 'lunar' ? ` · ${lunEvText(x.e)}` : ''}</span></button></li>`;
   }).join('')}</ul>` : '<p class="empty">기념일, 시험, 마감처럼 꼭 기억할 날을 추가하면 남은 날을 세어 드려요.</p>'}</section>`;
   $day.innerHTML = h;
 }
@@ -2075,6 +2155,41 @@ $('#tform').addEventListener('submit', e => {
 
 $('#eTypes').insertAdjacentHTML('beforeend', Object.keys(EV_TYPES).map(k =>
   `<label><input type="radio" name="eType" value="${k}"><span><i style="--tc:${EV_TYPES[k] >= 0 ? `var(--c${EV_TYPES[k]})` : 'var(--cx)'}"></i>${k}</span></label>`).join(''));
+$('#eLM').innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i + 1}월</option>`).join('');
+$('#eLD').innerHTML = Array.from({ length: 30 }, (_, i) => `<option value="${i + 1}">${i + 1}일</option>`).join('');
+const evCal = () => PL.LUNAR_OK && ($('input[name=eCal]:checked') || {}).value === 'lunar' ? 'lunar' : 'solar';
+const ymdw = k => `${+k.slice(0, 4)}년 ${+k.slice(5, 7)}월 ${+k.slice(8)}일(${WD[wdOf(k)]})`;
+// 음력 칸 채우기 (양력 날짜 → 그날의 음력)
+function evLunFill(k){
+  const l = PL.lunarOf(isK(k) ? k : S.sel);
+  if (!l) return;
+  $('#eLY').value = l.y; $('#eLM').value = l.m; $('#eLD').value = l.d; $('#eLeap').checked = l.leap;
+}
+// 양력/음력에 따라 칸을 바꾸고, 음력이면 실제 양력 날짜와 셈 방식을 바로 보여 준다
+function evLunState(){
+  const lun = evCal() === 'lunar';
+  $('#eDateL').hidden = lun;
+  $('#eLunBox').hidden = !lun;
+  $('#eYearlyT').textContent = lun ? '매년 반복 (음력 날짜로)' : '매년 반복 (생일, 기념일)';
+  if (!lun) return;
+  const Y = +$('#eLY').value, m = +$('#eLM').value, d = +$('#eLD').value, leap = $('#eLeap').checked;
+  const inf = PL.solarInfo(Y, m, d, leap);
+  if (!inf){ $('#eLunTxt').textContent = '음력 해를 1901~2099 사이로 적어 주세요.'; return; }
+  let t = `양력 ${ymdw(inf.date)}`;
+  if (inf.leapMissing) t += ` · ${Y}년엔 윤${m}월이 없어 ${m}월로 셌어요`;
+  if (inf.clamped) t += ` · 그해 ${m}월은 ${inf.len}일까지라 ${inf.len}일로 셌어요`;
+  if ($('#eYearly').checked){
+    const nx = nextOcc({ date: inf.date, yearly: true, cal: 'lunar', lunar: { m, d, leap } });
+    if (nx && nx !== inf.date) t += ` · 다음은 ${ymdw(nx)}`;
+  }
+  $('#eLunTxt').textContent = t;
+}
+for (const el of $$('input[name=eCal]')) el.addEventListener('change', () => {
+  if (evCal() === 'lunar') evLunFill($('#eDate').value);
+  else { const k = PL.solarOf(+$('#eLY').value, +$('#eLM').value, +$('#eLD').value, $('#eLeap').checked); if (k) $('#eDate').value = k; }
+  evLunState();
+});
+for (const id of ['#eLY', '#eLM', '#eLD', '#eLeap', '#eYearly']) $(id).addEventListener(id === '#eLY' ? 'input' : 'change', evLunState);
 function openEvDlg(id){
   const e = id ? findEvent(id) : null;
   S.editEv = e ? e.id : null;
@@ -2083,6 +2198,12 @@ function openEvDlg(id){
   $('#eDate').value = e ? e.date : S.sel;
   for (const r of $$('input[name=eType]')) r.checked = r.value === (e ? e.type : '기념일');
   $('#eYearly').checked = e ? e.yearly : false;
+  $('#eCal').hidden = !PL.LUNAR_OK;
+  const lun = PL.LUNAR_OK && !!e && e.cal === 'lunar';
+  for (const r of $$('input[name=eCal]')) r.checked = r.value === (lun ? 'lunar' : 'solar');
+  evLunFill($('#eDate').value);
+  if (lun){ $('#eLM').value = e.lunar.m; $('#eLD').value = e.lunar.d; $('#eLeap').checked = e.lunar.leap; }
+  evLunState();
   $('#eMemo').value = e ? e.memo : '';
   $('#eErr').textContent = '';
   $('#eDel').hidden = !e;
@@ -2093,13 +2214,22 @@ $('#eCancel').addEventListener('click', () => $('#edlg').close());
 $('#eDel').addEventListener('click', () => { const id = S.editEv; $('#edlg').close(); delEvent(id); });
 $('#eform').addEventListener('submit', ev => {
   ev.preventDefault();
-  const title = $('#eTitle').value.trim(), date = $('#eDate').value;
+  const title = $('#eTitle').value.trim(), lun = evCal() === 'lunar';
+  let date = $('#eDate').value, lunar = null;
   if (!title){ $('#eErr').textContent = '이름을 적어 주세요.'; return; }
+  if (lun){
+    lunar = { m: +$('#eLM').value, d: +$('#eLD').value, leap: $('#eLeap').checked };
+    date = PL.solarOf(+$('#eLY').value, lunar.m, lunar.d, lunar.leap);
+    if (!date){ $('#eErr').textContent = '음력 해를 1901~2099 사이로 적어 주세요.'; return; }
+  }
   if (!isK(date)){ $('#eErr').textContent = '날짜를 골라 주세요.'; return; }
   const isNew = !S.editEv;
   const e = isNew ? normEvent({ id: uid() }) : findEvent(S.editEv);
   if (!e){ $('#edlg').close(); return; }
-  Object.assign(e, { title: title.slice(0, 100), date, type: ($('input[name=eType]:checked') || { value: '기타' }).value, yearly: $('#eYearly').checked, memo: $('#eMemo').value.slice(0, 2000) });
+  // 음력을 모르는 브라우저에서 고친 경우에도 음력 정보를 지우지 않는다
+  const keep = !PL.LUNAR_OK && e.cal === 'lunar';
+  Object.assign(e, { title: title.slice(0, 100), date, type: ($('input[name=eType]:checked') || { value: '기타' }).value, yearly: $('#eYearly').checked, memo: $('#eMemo').value.slice(0, 2000),
+    cal: lun || keep ? 'lunar' : 'solar', lunar: lun ? lunar : keep ? e.lunar : null });
   if (isNew) markReal();
   saveEvent(e);
   $('#edlg').close();
@@ -2166,7 +2296,7 @@ $('#rform').addEventListener('submit', e => {
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.3.1 · 2026-12-18';
+const APP_VER = '투두 플래너 v3.4 · 2026-12-20';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
 function openSearch(){
   $('#qIn').value = '';
@@ -2218,7 +2348,7 @@ function runSearch(raw){
   if (q && !filt){
     for (const e of eventsAll()) if (has(e.title) || has(e.memo)){
       const d = nextOcc(e) || e.date;
-      out.push({ k: '주요 날짜', type: 'day', d, title: e.title, sub: `${mdw(d)}${e.yearly ? ' · 매년' : ''}`, sort: d });
+      out.push({ k: '주요 날짜', type: 'day', d, title: e.title, sub: `${mdw(d)}${e.yearly ? ' · 매년' : ''}${e.cal === 'lunar' ? ' · ' + lunEvText(e) : ''}`, sort: d });
     }
     for (const r of routinesAll()) if (has(r.title) || has(r.memo)){
       out.push({ k: '루틴', type: 'routine', id: r.id, title: r.title, sub: `${PART_NAME[r.part]} · ${schedText(r)}`, sort: '' });
@@ -2346,6 +2476,9 @@ $('#raDel').addEventListener('click', () => { const a = S.ra; if (!a) return; S.
 function renderSettings(){
   for (const r of $$('input[name=sWs]')) r.checked = +r.value === S.set.weekStart;
   $('#sHol').checked = S.set.holidays;
+  $('#sLun').checked = S.set.lunar && PL.LUNAR_OK;
+  $('#sLun').disabled = !PL.LUNAR_OK;
+  if (!PL.LUNAR_OK) $('#sLunS').textContent = '이 브라우저는 음력 계산을 지원하지 않아요';
   $('#sVib').checked = S.set.vibrate;
   $('#sCats').innerHTML = S.set.cats.map(c => `<li><i class="sw" style="--cc:var(--c${c.c})"></i><input value="${esc(c.name)}" maxlength="20" data-cat-name="${esc(c.id)}" aria-label="분류 이름"><select data-cat-color="${esc(c.id)}" aria-label="${esc(c.name)} 색">${COLORS.map((n, i) => `<option value="${i}" ${i === c.c ? 'selected' : ''}>${n}</option>`).join('')}</select><button type="button" class="btn sm danger" data-cat-del="${esc(c.id)}">삭제</button></li>`).join('')
     || '<li class="muted" style="display:block;font-size:14px">분류가 없어요.</li>';
@@ -2401,6 +2534,7 @@ $('#sform').addEventListener('change', e => {
   if (el.name === 'sWs'){ S.set.weekStart = +el.value; saveSet(); render(); }
   else if (el.name === 'sStamp'){ S.set.stamp = el.value; saveSet(); render(); }
   else if (el.id === 'sHol'){ S.set.holidays = el.checked; saveSet(); render(); }
+  else if (el.id === 'sLun'){ S.set.lunar = el.checked; saveSet(); render(); }
   else if (el.id === 'sVib'){ S.set.vibrate = el.checked; saveSet(); if (el.checked) buzz(); }
   else if (el.dataset.catName){
     const c = catOf(el.dataset.catName), v = el.value.trim().slice(0, 20);
