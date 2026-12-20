@@ -100,6 +100,20 @@ svg{display:block}
 /* 홈 화면 앱으로 열면 아이폰 상태 표시줄·노치 아래까지 표지가 이어지므로 안전 영역(env)만큼 안쪽 여백을 더한다 */
 .cover{background:var(--cover);color:#fff;--pt:14px;--pb:0px;--px:max(3vw,16px);padding:calc(var(--pt) + env(safe-area-inset-top,0px)) max(var(--px),env(safe-area-inset-right,0px)) var(--pb) max(var(--px),env(safe-area-inset-left,0px))}
 .cover :focus-visible{outline-color:var(--hl)}
+/* 표지 그림: 보는 달의 계절 그림. 표지 오른쪽 아래에 붙고 왼쪽은 흐리게 사라진다(제목·탭과 안 겹침).
+   글자·단추가 지나가는 자리에는 표지색보다 어두운 색만 칠한다. 표지가 넓어도 단추 쪽에 맞춰 놓인다. */
+.cv{position:relative}
+.cv>:not(.cvart){position:relative;z-index:1}
+.cvart{position:absolute;z-index:0;top:calc(-1 * var(--pt));bottom:calc(-1 * var(--pb));right:calc(-1 * var(--px));width:min(75%,940px,calc(100% + var(--px) - 250px));pointer-events:none;
+  --k1:color-mix(in srgb,var(--cover) 84%,#000);--k2:color-mix(in srgb,var(--cover) 70%,#000);--k3:color-mix(in srgb,var(--cover) 52%,#000);
+  --w1:color-mix(in srgb,var(--cover) 62%,#fff);--w2:color-mix(in srgb,var(--cover) 16%,#fff);--sun:#ffd66b;--gold:#ffbf2f;--gold2:#ffe08a;--gold3:#d99a1c;--moon:#fff1c4;--moon2:#f2df9e;--pink:#f5a3c3;--pink2:#ffd6e5;--pink3:#dc7fa5;--plum:#fff4f6;--azalea:#e95fa6;--azalea2:#f8a5cf;--azalea3:#c4488a;--leaf:#8cd36b;--leaf2:#c3ee8f;--leaf3:#4f9a45;--violet:#a98bf2;--violet2:#dccbff;--violet3:#8467d6;--red:#f0573d;--red2:#ff8a6e;--red3:#c23f2a;--orange:#ff9a3c;--orange2:#ffc07a;--orange3:#d9772a;--brown:#7a4a26;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 97%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 97%,transparent)}
+.cvart svg{display:block;width:100%;height:100%}
+@supports not (color:color-mix(in srgb,red 50%,blue)){.cvart{display:none}}
+@supports (color:light-dark(#000,#fff)){.cvart{--sun:light-dark(#ffd66b,#f2c75c);--gold:light-dark(#ffbf2f,#eaae32);--gold2:light-dark(#ffe08a,#efcf7c);--gold3:light-dark(#d99a1c,#bf8820);--moon:light-dark(#fff1c4,#eee0b4);--moon2:light-dark(#f2df9e,#d9c88e);--pink:light-dark(#f5a3c3,#e597b8);--pink2:light-dark(#ffd6e5,#f4c9da);--pink3:light-dark(#dc7fa5,#c47398);--plum:light-dark(#fff4f6,#ece2e6);--azalea:light-dark(#e95fa6,#d4579a);--azalea2:light-dark(#f8a5cf,#e897c0);--azalea3:light-dark(#c4488a,#b0427d);--leaf:light-dark(#8cd36b,#79b95e);--leaf2:light-dark(#c3ee8f,#a9d27e);--leaf3:light-dark(#4f9a45,#44853d);--violet:light-dark(#a98bf2,#9579d8);--violet2:light-dark(#dccbff,#c6b8ea);--violet3:light-dark(#8467d6,#735bbf);--red:light-dark(#f0573d,#d8513a);--red2:light-dark(#ff8a6e,#ec7f66);--red3:light-dark(#c23f2a,#ab3a28);--orange:light-dark(#ff9a3c,#e88b3a);--orange2:light-dark(#ffc07a,#ecb06f);--orange3:light-dark(#d9772a,#c06a28);--brown:light-dark(#7a4a26,#6a4122);--w2:light-dark(color-mix(in srgb,var(--cover) 16%,#fff),color-mix(in srgb,var(--cover) 26%,#fff))}}
+@supports not (color:light-dark(#000,#fff)){@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .cvart{--sun:#f2c75c;--gold:#eaae32;--gold2:#efcf7c;--gold3:#bf8820;--moon:#eee0b4;--moon2:#d9c88e;--pink:#e597b8;--pink2:#f4c9da;--pink3:#c47398;--plum:#ece2e6;--azalea:#d4579a;--azalea2:#e897c0;--azalea3:#b0427d;--leaf:#79b95e;--leaf2:#a9d27e;--leaf3:#44853d;--violet:#9579d8;--violet2:#c6b8ea;--violet3:#735bbf;--red:#d8513a;--red2:#ec7f66;--red3:#ab3a28;--orange:#e88b3a;--orange2:#ecb06f;--orange3:#c06a28;--brown:#6a4122;--w2:color-mix(in srgb,var(--cover) 26%,#fff)}}:root[data-theme=dark] .cvart{--sun:#f2c75c;--gold:#eaae32;--gold2:#efcf7c;--gold3:#bf8820;--moon:#eee0b4;--moon2:#d9c88e;--pink:#e597b8;--pink2:#f4c9da;--pink3:#c47398;--plum:#ece2e6;--azalea:#d4579a;--azalea2:#e897c0;--azalea3:#b0427d;--leaf:#79b95e;--leaf2:#a9d27e;--leaf3:#44853d;--violet:#9579d8;--violet2:#c6b8ea;--violet3:#735bbf;--red:#d8513a;--red2:#ec7f66;--red3:#ab3a28;--orange:#e88b3a;--orange2:#ecb06f;--orange3:#c06a28;--brown:#6a4122;--w2:color-mix(in srgb,var(--cover) 26%,#fff)}}
+@media (forced-colors:active){.cvart{display:none}}
+@media print{.cvart{display:none}}
 .cv{max-width:1480px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px 16px}
 .brand{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700}
 .brand>svg{width:22px;height:22px;flex:none}
@@ -710,6 +724,8 @@ button{touch-action:manipulation}
   .cover{--pt:10px;--pb:14px;--px:16px}
   .brand{font-size:14px}
   .ttl .mm{font-size:36px}
+  .cover.art{--pb:34px}
+  .cvart{top:auto;left:calc(-1 * var(--px));width:auto;height:31px;-webkit-mask-image:linear-gradient(transparent,#000 30%);mask-image:linear-gradient(transparent,#000 30%)}
   .sheet[data-v=day] .board{display:none}
   .sheet:not([data-v=day]) .day{display:none}
   .sheet[data-v=day] .dh{display:none}
@@ -757,6 +773,7 @@ button{touch-action:manipulation}
 <div class="nojs" id="nojs" role="alert">이 화면은 미리보기라 플래너가 실행되지 않았어요. 미리보기에서는 자바스크립트와 저장 기능이 꺼져 있습니다. Claude의 아티팩트 링크로 열거나, 웹에 올린 홈 화면 앱(PWA)으로 열어 주세요.</div>
 <header class="cover">
   <div class="cv">
+    <div class="cvart" id="cvart" aria-hidden="true"></div>
     <div class="brand">
       <svg viewBox="-190 -183 420 420" aria-hidden="true"><rect x="-170" y="-118" width="300" height="280" rx="40" fill="#fff"/><path d="M-170-44V-78a40 40 0 0 1 40-40H90a40 40 0 0 1 40 40v34z" fill="#1c1d24"/><rect x="-108" y="-156" width="32" height="70" rx="16" fill="#fff"/><rect x="42" y="-156" width="32" height="70" rx="16" fill="#fff"/><rect x="-130" y="-14" width="150" height="22" rx="11" fill="#c9cdd9"/><rect x="-130" y="36" width="96" height="22" rx="11" fill="#c9cdd9"/><circle cx="96" cy="96" r="104" fill="#ffe14a" stroke-width="22" style="stroke:var(--cover)"/><path d="M48 98 84 134 148 66" fill="none" stroke="#1c1d24" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="bn">투두 플래너</span>
@@ -932,6 +949,7 @@ button{touch-action:manipulation}
     </fieldset>
     <label class="ck"><input type="checkbox" id="sHol">공휴일 표시 <small>2026–2027년, 우주항공청 월력요항 기준</small></label>
     <label class="ck"><input type="checkbox" id="sLun"><span>달력에 음력 날짜 보기 <small id="sLunS">칸마다 작게(11.12), 음력 1일은 진하게</small></span></label>
+    <label class="ck"><input type="checkbox" id="sArt"><span>표지에 계절 그림 보기 <small>보는 달을 따라 바뀌어요. 이 기기에만 적용돼요(휴대폰은 표지가 조금 높아져요)</small></span></label>
     <h3>분류</h3>
     <ul class="cats" id="sCats"></ul>
     <div><button type="button" class="btn sm" id="sAddCat">분류 추가</button></div>
@@ -1018,7 +1036,7 @@ button{touch-action:manipulation}
     <h3>네 가지 화면</h3>
     <ul class="hlist">
       <li><b>하루</b>그날의 할 일, 루틴 도장, 하루 메모와 기분. 맨 위 숫자 칸(할 일·루틴·밀린 할 일·D-day)을 누르면 그 묶음으로 내려가요.</li>
-      <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요. 칸의 작은 글씨(11.12)는 음력 날짜예요(설정에서 끄기). 주요 날짜는 음력으로도 적을 수 있고, 매년 반복하면 해마다 양력 날짜를 알아서 맞춰요.</li>
+      <li><b>달력</b>날짜를 누르면 그날로 가요. 왼쪽의 ‘1주’ 같은 주 번호를 누르면 그 주의 계획이 펼쳐져요. 칸의 작은 글씨(11.12)는 음력 날짜예요(설정에서 끄기). 맨 위 표지 그림은 보는 달의 계절을 따라 바뀌어요(설정에서 끄기). 주요 날짜는 음력으로도 적을 수 있고, 매년 반복하면 해마다 양력 날짜를 알아서 맞춰요.</li>
       <li><b>주간</b>한 주의 계획표, 진척도 그래프, 루틴 체크표.</li>
       <li><b>루틴</b>오늘 도장, 연속 기록, 달성률, 기분 그래프, 추천 루틴. 루틴 이름을 누르면 펼쳐지고, 위로·아래로(같은 시간대 안에서 순서 바꾸기)·수정·삭제를 할 수 있어요.</li>
     </ul>
@@ -1073,6 +1091,6 @@ button{touch-action:manipulation}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="tip" id="tip" hidden></div>
 
-<script src="/app.js?v=0fe5a865e4"></script>
+<script src="/app.js?v=0ec7e2a82b"></script>
 </body>
 </html>
