@@ -236,6 +236,28 @@ try:
         check('루틴 삭제: 서버에도 남지 않음(두 기기 저장소 모두 없음)', idb_doc(A, 'r_' + wt) is None and idb_doc(B, 'r_' + wt) is None)
         blur(A); blur(B)
 
+        # ---------- 5-4. 루틴 시간·공부 시간(v3.7): PC에서 정한 시간이 휴대폰 시간표에 / 같은 날 기록을 따로 고치면 도장은 많이 한 쪽, 공부 시간은 큰 쪽 ----------
+        A.click(f'#board .rtitle[data-id="{bk}"]'); A.wait_for_timeout(250)
+        A.click(f'#board [data-act="r-edit"][data-id="{bk}"]'); A.wait_for_timeout(250)
+        A.fill('#rAt', '20:00'); A.select_option('#rMins', '60')
+        wait_push(A, lambda: A.click('#rform button[type=submit]'))
+        sync_now(B)
+        rb = idb_doc(B, 'r_' + bk) or {}
+        check('루틴 시간 전파: 휴대폰 저장소에 20:00·60분', rb.get('at') == '20:00' and rb.get('mins') == 60, f"{rb.get('at')} {rb.get('mins')}")
+        check('루틴 시간 전파: 휴대폰 하루 시간표에 루틴 블록', '책 읽기' in ' '.join(B.locator('#day #secTime .rtb').all_inner_texts()))
+        today = A.evaluate("() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }")
+        A_ctx.set_offline(True); B_ctx.set_offline(True); A.wait_for_timeout(300)
+        A.click(f'#day #secRoutine [data-act="rmore"][data-id="{bk}"]'); A.wait_for_timeout(250)
+        A.fill('#raH', '0'); A.fill('#raM', '40'); A.click('#raform button[type=submit]'); A.wait_for_timeout(400)
+        B.click(f'#day #secRoutine [data-act="rtap"][data-id="{bk}"]'); B.wait_for_timeout(400)
+        la, lb = (idb_doc(A, 'r_' + bk) or {}).get('log', {}).get(today, {}), (idb_doc(B, 'r_' + bk) or {}).get('log', {}).get(today, {})
+        check('따로 고친 뒤: PC는 공부 40분·도장 없음, 휴대폰은 도장만', la.get('sec') == 2400 and not la.get('n') and lb.get('n') == 1 and not lb.get('sec'), f'{la} / {lb}')
+        A_ctx.set_offline(False); B_ctx.set_offline(False); A.wait_for_timeout(1500)
+        sync_now(A); sync_now(B); sync_now(A)
+        la, lb = (idb_doc(A, 'r_' + bk) or {}).get('log', {}).get(today, {}), (idb_doc(B, 'r_' + bk) or {}).get('log', {}).get(today, {})
+        check('합친 뒤 두 기기 같음: 도장 1번 + 공부 40분', la.get('n') == 1 and la.get('sec') == 2400 and lb.get('n') == 1 and lb.get('sec') == 2400, f'{la} / {lb}')
+        blur(A); blur(B)
+
         # ---------- 6. 연결 링크(#join=)로 열기: 묻기만 하고 자동 연결 안 함 ----------
         C_ctx = new_device(b, True)
         C = page(C_ctx, BASE + '/#join=' + code)

@@ -500,8 +500,29 @@ function holidaysOf(Y){
   return out;
 }
 
+/* ---------- 공부 시간 (v3.7) ---------- */
+// 루틴의 시작 시각 → 시간대: 12시 전 아침, 18시 전 오후, 그 뒤 저녁 (시각이 없으면 '')
+function partOf(at){
+  const m = clockToMin(at);
+  return m === null ? '' : m < 720 ? 'am' : m < 1080 ? 'pm' : 'eve';
+}
+// 초 → '1시간 20분' (1분이 안 되면 '0분')
+function fmtStudy(sec){
+  const m = Math.floor(Math.max(0, Number(sec) || 0) / 60);
+  return m ? fmtDur(m) : '0분';
+}
+// 초 → 잰 시간 글자 '0:05:07' (시각 12:05와 헷갈리지 않게 언제나 시:분:초)
+function fmtClk(sec){
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
+  return `${h}:${pad2(m)}:${pad2(x)}`;
+}
+// 목표를 '이번에' 채웠나: 전에는 못 미쳤고 지금은 채움 (목표가 0이면 언제나 false)
+const crossed = (before, after, goal) => goal > 0 && before < goal && after >= goal;
+
 return { SCHEMA, addK, isK, wdOf, gapK, clockToMin, fmtClock, fmtDur, endClock, parseQuick, layoutBlocks, parseRrule, buildRrule, occurrences, describeRrule, timeFields, RRULE_RE,
-  LUNAR_OK, lunarOf, lunarYear, solarInfo, solarOf, lunarLabel, lunarText, holidaysOf, calcHolidays, HOLI_OFFICIAL, tlSegments, tlY, tlMin };
+  LUNAR_OK, lunarOf, lunarYear, solarInfo, solarOf, lunarLabel, lunarText, holidaysOf, calcHolidays, HOLI_OFFICIAL, tlSegments, tlY, tlMin,
+  partOf, fmtStudy, fmtClk, crossed };
 })();
 /* [PL-END] */
 
@@ -559,6 +580,10 @@ const IC = {
   unfold: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   repeat: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7V6.2A2.2 2.2 0 0 1 4.7 4H12M12 4L10.2 2.2M12 4l-1.8 1.8M13.5 9v.8A2.2 2.2 0 0 1 11.3 12H4M4 12l1.8 1.8M4 12l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5l2.2-7A2 2 0 0 1 8.1 5h7.8a2 2 0 0 1 1.9 1.5l2.2 7M4 13.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-4.5M4 13.5h4.5a1.5 1.5 0 0 1 1.5 1.5 2 2 0 0 0 4 0 1.5 1.5 0 0 1 1.5-1.5H20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  timer: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 13.5V9.6M9.5 2.8h5M12 2.8V6M18.4 6.6l1.4-1.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a.8.8 0 0 0 1.2.7l10.1-6.4a.8.8 0 0 0 0-1.4L9.2 4.9A.8.8 0 0 0 8 5.6z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1" fill="currentColor"/><rect x="13.7" y="5" width="3.8" height="14" rx="1" fill="currentColor"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.6" fill="currentColor"/></svg>',
   clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
@@ -648,14 +673,18 @@ function normRoutine(v){
     days: Array.isArray(v.days) ? [...new Set(v.days.filter(x => Number.isInteger(x) && x >= 0 && x <= 6))].sort((a, b) => a - b) : [],
     goal: clamp(Math.round(Number(v.goal) || 1), 1, 20), cat: str(v.cat, 64),
     start: isK(v.start) ? v.start : S.today, end: isK(v.end) ? v.end : '',
-    memo: str(v.memo, 1000), order: Number(v.order) || 0, created: Number(v.created) || Date.now(), sample: !!v.sample, log: {}
+    memo: str(v.memo, 1000), order: Number(v.order) || 0, created: Number(v.created) || Date.now(), sample: !!v.sample, log: {},
+    // v3.7: 몇 시에(at, 'HH:MM' 또는 '') · 얼마나(mins, 분) — 얼마나는 시간표 블록의 길이이자 공부 타이머 목표
+    at: PL.clockToMin(v.at) === null ? '' : PL.fmtClock(PL.clockToMin(v.at)), mins: clamp(Math.round(Number(v.mins) || 0), 0, 720)
   };
   if (!r.days.length) r.days = [0, 1, 2, 3, 4, 5, 6];
   if (v.log && typeof v.log === 'object'){
     for (const [k, x] of Object.entries(v.log)){
       if (!isK(k) || !x || typeof x !== 'object') continue;
       const e = { n: clamp(Math.round(Number(x.n) || 0), 0, 99), rest: !!x.rest, memo: str(x.memo, 300) };
-      if (e.n || e.rest || e.memo) r.log[k] = e;
+      const sec = clamp(Math.round(Number(x.sec) || 0), 0, 86400);       // 그날 공부한 시간(초) — 있을 때만 적는다
+      if (sec) e.sec = sec;
+      if (e.n || e.rest || e.memo || e.sec) r.log[k] = e;
     }
   }
   return r;
@@ -889,6 +918,7 @@ function currentDocs(){
 function boot(){
   S.ready = true;
   render(true);
+  tmLoop();                                     // 앱을 닫기 전에 켜 둔 타이머가 있으면 이어서 보여 준다
 }
 
 /* =====================================================================
@@ -993,6 +1023,173 @@ const routinesAll = () => S.sample ? [...S.routines.values(), ...S.smp.routines]
 const findRoutine = id => S.routines.get(id) || (S.sample ? S.smp.routines.find(r => r.id === id) : undefined);
 // 루틴 색: 분류 색, 분류가 없으면 표지의 파란색
 const rColor = r => { const c = catOf(r.cat); return c ? catVar(c) : 'var(--cover)'; };
+/* ---- 공부 타이머 (v3.7) ----
+   도는 상태 { rid 루틴, d 기록할 날짜, t0 아직 저장 안 한 몫의 시작 시각(ms, 멈춤이면 0), s 쉬지 않고 돈 시작 시각 }은 이 기기에만 둔다(localStorage).
+   시작 시각과 지금 시각의 차이로 재므로 화면이 꺼지거나 앱을 닫아도 시간이 맞다.
+   멈추거나 끝낼 때 그 몫을 루틴의 그날 기록(log[날짜].sec)에 더해 저장한다 → 기록은 다른 기기에도 전달된다. */
+const TM_KEY = 'todo-planner-timer', TM_LAST = 'todo-planner-tmlast', TM_WARN = 3 * 3600;
+let TM = (() => {
+  try {
+    const o = JSON.parse(localStorage.getItem(TM_KEY) || 'null');
+    if (o && typeof o.rid === 'string' && o.rid && isK(o.d) && Number.isFinite(o.t0) && o.t0 >= 0) return { rid: o.rid, d: o.d, t0: o.t0, s: Number.isFinite(o.s) && o.s > 0 ? o.s : o.t0 };
+  } catch (e) {}
+  return null;
+})();
+const tmSave = () => { try { if (TM) localStorage.setItem(TM_KEY, JSON.stringify(TM)); else localStorage.removeItem(TM_KEY); } catch (e) {} };
+const tmRun = () => TM && TM.t0 ? Math.max(0, Math.floor((Date.now() - TM.t0) / 1000)) : 0;   // 지금 도는 몫(초, 아직 저장 전)
+const tmFor = () => TM && TM.t0 ? Math.max(0, Math.floor((Date.now() - (TM.s || TM.t0)) / 1000)) : 0;   // 멈추지 않고 돈 시간 (3시간 알림용 — 중간 저장과 상관없이)
+const tmOn = (rid, d) => !!TM && TM.rid === rid && (d === undefined || TM.d === d);
+const secOf = (r, d) => (r.log[d] && r.log[d].sec) || 0;
+// 그날 모든 루틴의 공부 시간 / 그 주(설정의 주 시작 요일 기준) 공부 시간 — 도는 몫 포함
+const daySec = d => routinesAll().reduce((a, r) => a + secOf(r, d), 0) + (TM && TM.d === d ? tmRun() : 0);
+const weekSec = d => { const ws = weekStartOf(d); let a = 0; for (let i = 0; i < 7; i++) a += daySec(addK(ws, i)); return a; };
+const tmSumTxt = () => `오늘 전체 ${PL.fmtStudy(daySec(S.today))} · 이번 주 ${PL.fmtStudy(weekSec(S.today))}`;
+// 도는 몫을 루틴 기록에 넣는다. keep이면 계속 돈다. 목표 시간을 이번에 채웠으면 도장도 찍는다 (찍었으면 true)
+function tmCommit(keep){
+  if (!TM || !TM.t0) return false;
+  const r = findRoutine(TM.rid), add = tmRun();
+  let stamped = false;
+  if (r && add > 0){
+    const e = logEntry(r, TM.d), before = e.sec || 0;
+    e.sec = Math.min(86400, before + add);
+    if (PL.crossed(before, e.sec, r.mins * 60) && e.n < r.goal){ e.n = r.goal; e.rest = false; stamped = true; }
+    saveRoutine(r);                                   // 예시 루틴은 저장하지 않고 화면에서만 바뀐다
+  }
+  TM.t0 = keep ? TM.t0 + add * 1000 : 0;            // 1초가 안 되는 나머지는 버리지 않는다
+  tmSave();
+  return stamped;
+}
+function tmStart(rid){
+  const r = findRoutine(rid);
+  if (!r) return;
+  if (TM && TM.rid === rid){ tmResume(); return; }
+  const prev = TM && findRoutine(TM.rid);
+  if (TM) tmCommit(false);
+  const e = r.log[S.today];
+  if (e && e.rest){ e.rest = false; cleanLog(r, S.today); saveRoutine(r); }   // 쉼으로 둔 날 공부를 시작하면 쉼을 푼다
+  const now = Date.now();
+  TM = { rid, d: S.today, t0: now, s: now };
+  tmSave();
+  try { localStorage.setItem(TM_LAST, rid); } catch (x) {}
+  tmLoop(); render(true);
+  toast(prev && prev !== r ? `‘${prev.title}’ 타이머를 멈추고 ‘${r.title}’ 시간을 재기 시작했어요.` : `‘${r.title}’ 시간을 재기 시작했어요. 화면이 꺼져도 시간은 계속 흘러요.`);
+}
+function tmPause(){
+  if (!TM || !TM.t0) return;
+  const r = findRoutine(TM.rid), stamped = tmCommit(false);
+  tmLoop(); render(true);
+  toast(stamped && r ? `목표를 채워 ‘${r.title}’에 도장을 찍었어요.` : '잠깐 멈췄어요. 지금까지 잰 시간은 저장했어요.');
+}
+function tmResume(){
+  if (!TM || TM.t0) return;
+  TM.d = S.today;                                   // 날짜가 바뀌었으면 오늘 기록으로 이어서 잰다
+  TM.t0 = TM.s = Date.now();
+  tmSave(); tmLoop(); render(true);
+}
+function tmStop(){
+  if (!TM) return;
+  const r = findRoutine(TM.rid), d = TM.d, stamped = tmCommit(false);
+  TM = null;
+  tmSave(); tmLoop(); render(true);
+  if (r) toast(`${stamped ? '목표를 채워 도장을 찍었어요. ' : ''}‘${r.title}’ ${d === S.today ? '오늘' : md(d)} 공부 ${PL.fmtStudy(secOf(r, d))}.`);
+}
+// 화면이 보일 때만 1초마다 글자를 바꾼다 (화면 전체를 다시 그리지 않음)
+let tmIv = 0;
+function tmLoop(){
+  clearInterval(tmIv); tmIv = 0;
+  if (TM && TM.t0 && !document.hidden) tmIv = setInterval(tmTick, 1000);
+  tmTick();
+}
+function tmTick(){
+  if (!S.ready) return;
+  const r = TM && findRoutine(TM.rid);
+  if (TM && !r){ TM = null; tmSave(); tmLoop(); render(true); return; }   // 루틴이 지워졌거나 예시가 사라짐
+  renderTmini();
+  if (!r) return;
+  const g = r.mins * 60;
+  if (TM.t0 && g && PL.crossed(secOf(r, TM.d), secOf(r, TM.d) + tmRun(), g)){   // 목표를 넘기는 순간: 지금까지 저장하고 도장
+    const stamped = tmCommit(true);
+    render(true);
+    if (stamped){ buzz(); toast(`목표 ${PL.fmtStudy(g)}을 채워 ‘${r.title}’에 도장을 찍었어요. 타이머는 계속 돌아요.`); }
+    return;
+  }
+  const tot = secOf(r, TM.d) + tmRun(), run = tmFor(), w = g ? Math.min(100, tot / g * 100) : 0, k = CSS.escape(r.id);
+  for (const el of $$('[data-tm=clock]')) el.textContent = PL.fmtClk(tot);
+  for (const el of $$('[data-tm=bar]')) el.style.width = w + '%';
+  for (const el of $$('[data-tm=sum]')) el.textContent = tmSumTxt();
+  for (const el of $$('[data-tm=warn]')) el.hidden = run < TM_WARN;
+  if (TM.d === S.sel || TM.d === S.today){
+    for (const el of $$(`[data-tmr="${k}"]`)) el.textContent = PL.fmtStudy(tot);
+    for (const el of $$(`[data-tmb="${k}"]`)) el.style.width = Math.round(w) + '%';
+    for (const el of $$(`[data-tmp="${k}"]`)) el.style.setProperty('--p', rPct(r, TM.d));
+  }
+}
+document.addEventListener('visibilitychange', () => { if (TM) tmLoop(); });
+document.addEventListener('change', e => { if (e.target && e.target.id === 'tmSel') S.tmPick = e.target.value; });
+// 보이지 않게 된 루틴(지움·예시 사라짐)의 타이머는 끈다 (기록을 다 불러온 뒤에만 판단)
+function tmCheck(){ if (TM && S.ready && !findRoutine(TM.rid)){ TM = null; tmSave(); clearInterval(tmIv); tmIv = 0; } }
+// 처음 고를 루틴: 지금 시간표 안에 든 루틴 → 마지막으로 잰 루틴 → 아직 목표를 못 채운 루틴 → 첫 루틴
+function tmDefault(rs){
+  if (S.tmPick){ const p = rs.find(r => r.id === S.tmPick); if (p) return p; }
+  const now = nowMin();
+  const slot = rs.find(r => r.at && PL.clockToMin(r.at) <= now && now < PL.clockToMin(r.at) + (r.mins || 60));
+  if (slot) return slot;
+  let last = '';
+  try { last = localStorage.getItem(TM_LAST) || ''; } catch (e) {}
+  return rs.find(r => r.id === last) || rs.find(r => r.mins && rState(r, S.today) !== 'done') || rs[0];
+}
+// 하루 화면 위쪽 카드: 도는 중이면 시계, 아니면 루틴 고르기 + 시작 (오늘을 볼 때만)
+function timerHtml(d){
+  const T = S.today;
+  if (TM){
+    const r = findRoutine(TM.rid);
+    if (!r) return '';
+    const run = tmFor(), tot = secOf(r, TM.d) + tmRun(), g = r.mins * 60, on = !!TM.t0, done = rState(r, TM.d) === 'done';
+    return `<section class="tmr ${on ? 'on' : 'off'}" id="secTimer" aria-labelledby="tmrH">
+      <div class="tmh"><h3 id="tmrH"><span class="tmi" aria-hidden="true">${IC.timer}</span><span>${esc(r.title)}</span></h3><span class="tmst">${on ? '<i class="tmdot" aria-hidden="true"></i>재는 중' : '멈춤'}${TM.d !== T ? ` · ${md(TM.d)} 기록` : ''}</span></div>
+      <div class="tmbig"><span class="sr">공부한 시간 </span><b role="timer" data-tm="clock">${PL.fmtClk(tot)}</b>${g ? `<span class="tmg">목표 ${PL.fmtStudy(g)}${done ? ' · 달성' : ''}</span>` : ''}</div>
+      ${g ? `<div class="tmbar" aria-hidden="true"><i data-tm="bar" style="width:${Math.min(100, tot / g * 100)}%"></i></div>` : ''}
+      <p class="tms" data-tm="sum">${tmSumTxt()}</p>
+      <p class="tmwarn" data-tm="warn"${run < TM_WARN ? ' hidden' : ''}>3시간 넘게 켜져 있어요. 쉬는 동안 켜 두었다면 끝내고 시간을 고쳐 주세요. <button type="button" class="link" data-act="tm-fix">끝내고 시간 고치기</button></p>
+      <div class="tmrow">${on ? `<button class="btn" data-act="tm-pause">${IC.pause}멈춤</button>` : `<button class="btn primary" data-act="tm-resume">${IC.play}계속</button>`}<button class="btn" data-act="tm-stop">${IC.stop}끝내기</button></div>
+    </section>`;
+  }
+  if (d !== T) return '';
+  const rs = sortRoutines(routinesAll().filter(r => onDay(r, T)));
+  if (!rs.length) return '';
+  const def = tmDefault(rs);
+  return `<section class="tmr idle" id="secTimer" aria-labelledby="tmrH">
+    <div class="tmh"><h3 id="tmrH"><span class="tmi" aria-hidden="true">${IC.timer}</span><span>공부 타이머</span></h3><span class="tms">${tmSumTxt()}</span></div>
+    <div class="tmrow"><label class="sr" for="tmSel">시간을 잴 루틴</label><select id="tmSel">${rs.map(r => `<option value="${esc(r.id)}"${r === def ? ' selected' : ''}>${esc(r.title)}${r.at ? ` (${rSlot(r)})` : r.mins ? ` (목표 ${PL.fmtStudy(r.mins * 60)})` : ''}</option>`).join('')}</select><button class="btn primary" data-act="tm-start">${IC.play}시작</button></div>
+  </section>`;
+}
+// 휴대폰에서 하루 화면이 아닐 때: 아래쪽 작은 띠 (누르면 하루 화면으로)
+function renderTmini(){
+  const el = document.getElementById('tmini');
+  if (!el) return;
+  const r = TM && findRoutine(TM.rid), show = !!r && isPhone() && S.view !== 'day';
+  document.body.classList.toggle('tm-on', show);
+  if (!show){ if (!el.hidden){ el.hidden = true; el.innerHTML = ''; el.dataset.k = ''; } return; }
+  const on = !!TM.t0, key = r.id + '|' + on + '|' + r.title;
+  if (el.hidden || el.dataset.k !== key){
+    el.dataset.k = key; el.hidden = false;
+    el.innerHTML = `<button class="tmgo" data-act="tm-go"><span class="tmi" aria-hidden="true">${IC.timer}</span><span class="tmn">${esc(r.title)}</span><b data-tm="clock">${PL.fmtClk(secOf(r, TM.d) + tmRun())}</b><span class="sr">, 하루 화면에서 보기</span></button>`
+      + (on ? `<button class="tmb" data-act="tm-pause" aria-label="멈춤">${IC.pause}</button>` : `<button class="tmb" data-act="tm-resume" aria-label="계속">${IC.play}</button>`);
+  }
+}
+// 공부 시간 고치기 (루틴 ⋯ 창). 목표를 이번에 채웠으면 도장
+function studyRoutine(id, d, sec){
+  const r = findRoutine(id);
+  if (!r) return;
+  const e = logEntry(r, d), before = e.sec || 0;
+  e.sec = clamp(Math.round(sec), 0, 86400);
+  let stamped = false;
+  if (PL.crossed(before, e.sec, r.mins * 60) && e.n < r.goal && !e.rest){ e.n = r.goal; stamped = true; }
+  cleanLog(r, d);
+  saveRoutine(r);
+  render(true);
+  toast(stamped ? `공부 시간을 ${PL.fmtStudy(sec)}으로 고치고, 목표를 채워 도장을 찍었어요.` : `공부 시간을 ${PL.fmtStudy(sec)}으로 고쳤어요.`);
+}
 // 그 색으로 칠한 칸 위의 글자색 (대비 4.5:1 이상): 표지색 → 흰색, 보라 → 밝은 화면 흰색·어두운 화면 검정, 나머지 → 검정
 const rOn = r => { const c = catOf(r.cat); return !c ? '#fff' : c.c === 6 ? 'var(--o6)' : '#000'; };
 const sortRoutines = list => list.sort((a, b) => (PART_ORDER[a.part] - PART_ORDER[b.part]) || (a.order - b.order) || (a.created - b.created));
@@ -1007,7 +1204,7 @@ function rState(r, d){
   if (e && e.rest) return 'rest';
   const n = e ? e.n : 0;
   if (n >= r.goal) return 'done';
-  if (n > 0) return 'part';
+  if (n > 0 || (e && e.sec)) return 'part';
   return d < S.today ? 'miss' : 'todo';
 }
 // 루틴 신호등: g 다 함 / y 일부 / r 못 함 / s 모두 쉼 / n 아직(오늘) / null 루틴 없음·미래
@@ -1149,7 +1346,7 @@ function removeRoutine(r){
   persist('r_' + r.id, null);
 }
 const logEntry = (r, d) => r.log[d] || (r.log[d] = { n: 0, rest: false, memo: '' });
-function cleanLog(r, d){ const e = r.log[d]; if (e && !e.n && !e.rest && !e.memo) delete r.log[d]; }
+function cleanLog(r, d){ const e = r.log[d]; if (e && !e.sec) delete e.sec; if (e && !e.n && !e.rest && !e.memo && !e.sec) delete r.log[d]; }
 // 휴대폰 진동 (안드로이드 크롬 등에서만 동작, 아이폰은 조용히 무시)
 function buzz(){ try { if (S.set.vibrate && isPhone() && navigator.vibrate) navigator.vibrate(18); } catch (e) {} }
 function noFuture(d){ if (d > S.today){ toast('앞으로 올 날짜는 미리 체크할 수 없어요.'); return true; } return false; }
@@ -1899,6 +2096,26 @@ function renderWeek(){
     return { v, label: md(a), tip: v === null ? `${md(a)}–${md(b)} 주: 마감 없음` : `${md(a)}–${md(b)} 주: 마감 ${due.length}개 중 ${ok}개를 기한 안에 (${v}%)` };
   });
 
+  // ⑥ 공부 시간 (v3.7): 타이머로 루틴에 쌓인 시간 — 요일별(그날 루틴 목표의 합과 함께) + 루틴별
+  const rsAll = routinesAll();
+  const sDays = days.map(d => {
+    const v = daySec(d), goal = rsAll.filter(r => r.mins && onDay(r, d)).reduce((a, r) => a + r.mins * 60, 0);
+    return { d, v, goal, label: WD[wdOf(d)], today: d === T, tip: `${mdw(d)} 공부 ${PL.fmtStudy(v)}${goal ? `, 목표 ${PL.fmtStudy(goal)}` : ''}` };
+  });
+  const sTot = sDays.reduce((a, x) => a + x.v, 0), sGoal = sDays.some(x => x.goal);
+  const sByR = rsAll.map(r => ({ r, v: days.reduce((a, d) => a + rStudy(r, d), 0) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  const sTop = sByR.length ? sByR[0].v : 1;
+  const sPast = days.filter(d => d <= T).length;                    // 평균을 낼 날 수: 이번 주는 오늘까지, 지난 주는 7일, 다음 주는 0
+  const studySec = !rsAll.length ? '' : `<section class="study"><div class="sh"><h2>공부 시간</h2><span class="shs">${sTot ? `이 주 ${PL.fmtStudy(sTot)}${sPast ? ` · 하루 평균 ${PL.fmtStudy(sTot / sPast)}` : ''}` : ''}</span></div>`
+    + (sTot || sGoal
+      ? `<p class="hint">하루 화면의 공부 타이머로 잰 시간이에요.${sGoal ? ' 점선은 그날 루틴 목표(얼마나)를 더한 시간이에요.' : ''}</p>`
+        + `<div class="fig" id="figStudy"><svg role="img" aria-label="${esc('요일별 공부 시간: ' + sDays.map(x => x.tip).join(', '))}"></svg></div>`
+        + `<h3 class="ssub">루틴별</h3>`
+        + (sByR.length ? `<ul class="sbr">${sByR.map(x => `<li><span class="sn"><i class="sw" style="--cc:${rColor(x.r)}"></i><span>${esc(x.r.title)}</span></span><span class="sb" aria-hidden="true"><i style="width:${(x.v / sTop * 100).toFixed(1)}%"></i></span><b>${PL.fmtStudy(x.v)}<span class="sr">, 이 주 공부의 ${Math.round(x.v / sTot * 100)}%</span></b></li>`).join('')}</ul>` : '<p class="empty">이 주에 잰 공부 시간이 아직 없어요.</p>')
+        + `<details class="tview"><summary>요일별 표로 보기</summary><table><thead><tr><th scope="col">날짜</th><th scope="col">공부</th>${sGoal ? '<th scope="col">목표</th>' : ''}</tr></thead><tbody>${sDays.map(x => `<tr><th scope="row">${mdw(x.d)}</th><td>${PL.fmtStudy(x.v)}</td>${sGoal ? `<td>${x.goal ? PL.fmtStudy(x.goal) : '–'}</td>` : ''}</tr>`).join('')}</tbody></table></details>`
+      : '<p class="empty">하루 화면의 공부 타이머로 시간을 재면 요일별·루틴별 공부 시간이 여기에 나와요.</p>')
+    + '</section>';
+
   // ⑤ 일별 작업 기록
   const spread = days.map(d => {
     const items = evOn(d).map(e => `<li><span class="tape" style="--tc:${evColor(e)}">${esc(e.title)}</span></li>`);
@@ -1924,6 +2141,7 @@ function renderWeek(){
     <section><div class="sh"><h2>이번 주 플랜</h2><button class="btn sm" data-act="view" data-v="month">월간으로 접기</button></div><div class="tlg">${tl}</div></section>
     ${wr.length ? `<section><div class="sh"><h2>루틴 체크표</h2><button class="btn sm" data-act="view" data-v="routine">루틴 화면</button></div><div class="tlg rgrid">${rgrid}</div>`
       + `<div class="legend" aria-hidden="true"><span><i class="done" style="background:var(--c0)"></i>달성</span><span><i class="part" style="--cc:var(--c0)"></i>하는 중</span><span><i style="background:repeating-linear-gradient(-45deg,var(--rule2) 0 3px,var(--paper) 3px 6px)"></i>쉼</span><span><i style="box-shadow:inset 0 0 0 2px var(--late)"></i>못 함</span><span><i style="box-shadow:inset 0 0 0 1.5px var(--rule)"></i>쉬는 요일</span></div></section>` : ''}
+    ${studySec}
     <div class="wcols">
       <section><div class="sh"><h2>할 일별 진척도</h2></div><p class="hint">막대 위 세로선은 일정대로라면 지금쯤 와 있어야 할 진척도예요. 오늘 하루는 아직 진행 중이라 빼고 계산해요.</p><div class="prl">${prog || '<p class="empty">표시할 할 일이 없어요.</p>'}</div></section>
       <section>
@@ -1935,6 +2153,34 @@ function renderWeek(){
   </div>`;
   mountFig($('#figDays'), el => drawCols(el, dayData));
   mountFig($('#figTrend'), el => drawLine(el, trend));
+  mountFig($('#figStudy'), el => drawStudy(el, sDays));
+}
+// 요일별 공부 시간: 막대(그날 공부) + 짧은 점선(그날 목표) + 왼쪽 시간 눈금. 숫자는 가장 많이 한 날 하나만 (나머지는 눈금·툴팁·표)
+function drawStudy(el, data){
+  const W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) return;
+  const m = { l: 50, r: 8, t: 22, b: 28 }, iw = W - m.l - m.r, ih = H - m.t - m.b, step = iw / data.length;
+  const bw = Math.min(24, step * 0.55);
+  const top = Math.max(3600, ...data.map(x => Math.max(x.v, x.goal)));
+  const unit = top <= 4 * 3600 ? 3600 : top <= 8 * 3600 ? 7200 : top <= 16 * 3600 ? 14400 : 21600;
+  const max = Math.ceil(top * 1.06 / unit) * unit, Yv = v => m.t + ih * (1 - v / max);     // 맨 위 값이 눈금선에 붙지 않게 조금 여유
+  let s = '';
+  for (let v = 0; v <= max; v += unit) s += `<line class="${v ? 'grid' : 'axis'}" x1="${m.l}" x2="${W - m.r}" y1="${Yv(v)}" y2="${Yv(v)}"/><text class="yl" x="${m.l - 8}" y="${Yv(v) + 4}">${v ? v / 3600 + '시간' : '0'}</text>`;
+  let best = -1;
+  data.forEach((x, i) => { if (x.v > 0 && (best < 0 || x.v > data[best].v)) best = i; });
+  data.forEach((x, i) => {
+    const cx = m.l + step * (i + 0.5);
+    if (x.v > 0) s += `<path class="col" d="${colPath(cx - bw / 2, Yv(x.v), bw, ih * x.v / max)}"/>`;
+    if (x.goal) s += `<line class="gl" x1="${cx - step * 0.38}" x2="${cx + step * 0.38}" y1="${Yv(x.goal)}" y2="${Yv(x.goal)}"/>`;
+    if (i === best){
+      const edge = i === 0 ? ['start', cx - bw / 2] : i === data.length - 1 ? ['end', cx + bw / 2] : ['middle', cx];
+      s += `<text class="val" style="text-anchor:${edge[0]}" x="${edge[1]}" y="${Math.max(12, Yv(x.v) - 7)}">${PL.fmtStudy(x.v)}</text>`;
+    }
+    s += `<text class="xl ${x.today ? 'tdy' : ''}" x="${cx}" y="${H - 8}">${x.label}</text>`;
+    s += `<rect class="hit" x="${m.l + step * i}" y="${m.t - 18}" width="${step}" height="${ih + 18}" data-tip="${esc(x.tip)}" tabindex="0" role="img" aria-label="${esc(x.tip)}"/>`;
+  });
+  if (best < 0) s += `<text class="emp" x="${m.l + iw / 2}" y="${m.t + ih / 2}">이 주에 잰 공부 시간이 아직 없어요</text>`;
+  el.querySelector('svg').innerHTML = s;
 }
 const colPath = (x, y, w, h) => { const r = Math.min(4, h, w / 2); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
 // 세로 막대 그래프 (실제 픽셀 크기로 그림)
@@ -2032,7 +2278,7 @@ function routineItem(r){
   return `<div class="ritem">
     <div>
       <button class="rtitle" data-act="ropen" data-id="${esc(r.id)}" aria-expanded="${open}"><i class="sw" style="--cc:${cv}"></i>${esc(r.title)}${r.sample ? '<span class="smp">예시</span>' : ''}</button>
-      <div class="rmeta"><span>${PART_NAME[r.part]}, ${schedText(r)}</span>${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}<span>${esc(cat ? cat.name : '분류 없음')}</span>${r.end ? `<span>${md(r.end)}에 그만둠</span>` : ''}</div>
+      <div class="rmeta"><span>${PART_NAME[r.part]}, ${schedText(r)}</span>${r.at ? `<span class="rtm">${IC.clock}${rSlot(r)}</span>` : ''}${r.mins ? `<span>목표 ${PL.fmtStudy(r.mins * 60)}</span>` : ''}${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}<span>${esc(cat ? cat.name : '분류 없음')}</span>${r.end ? `<span>${md(r.end)}에 그만둠</span>` : ''}</div>
       <div class="days7" role="img" aria-label="${esc('최근 7일: ' + s7.map(d => `${mdw(d)} ${R_STATE_TXT[rState(r, d)]}`).join(', '))}">${s7.map(d => `<i class="${rState(r, d)}" style="--cc:${cv}" title="${mdw(d)} ${R_STATE_TXT[rState(r, d)]}"></i>`).join('')}</div>
     </div>
     <div class="rnums"><span><b>${streak(r)}</b>연속</span><span><b>${bestStreak(r)}</b>최고</span><span><b>${p7 === null ? '–' : p7 + '%'}</b>7일</span><span><b>${p30 === null ? '–' : p30 + '%'}</b>30일</span></div>
@@ -2150,8 +2396,9 @@ function renderDay(force){
   let h = `<header class="dh"><div class="dnum">${+d.slice(8)}</div><div><div class="dline">${+d.slice(0, 4)}년 ${+d.slice(5, 7)}월 ${WD[wdOf(d)]}요일</div><span class="rel ${dd === 0 ? 'is-today' : ''}">${rel}</span>${hol ? `<span class="hol">${esc(hol)}</span>` : ''}${PL.lunarOf(d) ? `<span class="dlun">${PL.lunarText(PL.lunarOf(d))}</span>` : ''}</div></header>`;
   if (!S.ready){ $day.innerHTML = h + '<p class="empty">저장된 기록을 불러오는 중이에요.</p>'; return; }
   if (S.set.motto) h += mottoHtml(d);
+  h += timerHtml(d);
   if (S.sample) h += `<div class="banner"><p>지금 보이는 항목은 둘러보기용 예시예요. 할 일, 루틴, 주요 날짜를 직접 추가하면 예시는 사라지고, 그때부터 저장됩니다.</p><button class="btn sm" data-act="hide-sample">예시 지우고 시작</button></div>`;
-  if (S.note) h += `<div class="banner note" role="status"><p>${esc(S.note)}</p>${S.noteAct === 'cloud' ? '<button class="btn sm" data-act="cloud">기기 연결 관리</button>' : '<button class="btn sm" data-act="help">저장 방식 보기</button>'}</div>`;
+  if (S.note) h += `<div class="banner note" role="status"><p>${esc(S.note)}</p>${S.noteAct === 'cloud' ? '<button class="btn sm" data-act="cloud">기기 연결 관리</button>' : S.noteAct === 'reload' ? '<button class="btn sm primary" data-act="reload">새로 고침</button>' : '<button class="btn sm" data-act="help">저장 방식 보기</button>'}</div>`;
   // 단독 파일·아티팩트: 여러 기기 연동이 되는 공개 주소로 안내 (닫으면 설정에서만 보인다)
   if (!CLOUD && !S.set.movedHide)
     h += `<div class="banner moved"><p>PC와 휴대폰에서 같은 기록을 쓰려면 <a href="${HOME_URL}" target="_blank" rel="noopener">새 주소</a>에서 여세요. 여기 적은 기록은 설정의 ‘백업 파일 저장’으로 받아 새 주소의 ‘백업 불러오기’로 옮길 수 있어요.</p><button class="btn sm" data-act="moved-hide" aria-label="새 주소 안내 닫기">닫기</button></div>`;
@@ -2177,14 +2424,15 @@ function renderDay(force){
 
   h += routineBlock(d);
 
-  // 할 일: 빠른 추가 칸 → 시간을 정한 할 일은 시간표에, 나머지는 아래 목록에 (같은 할 일을 두 번 보여 주지 않는다)
-  // 시간표의 블록을 누르면 시간표 바로 아래에 그 할 일의 자세한 내용(단계·진척도·작업 기록)이 펼쳐진다
+  // 시간표: 시간을 정한 할 일 + 시간을 정한 루틴(v3.7). 할 일 블록을 누르면 시간표 바로 아래에 그 할 일의 자세한 내용이 펼쳐진다
   const untimed = list.filter(t => !t.at), openTimed = timed.find(t => t.id === S.open);
+  const rTimed = routinesAll().filter(r => r.at && onDay(r, d));
+  if (timed.length || rTimed.length) h += `<section class="sec" id="secTime"><h3>시간표</h3>${timelineHtml(d, timed, rTimed)}${openTimed ? `<div class="tl tlsel">${taskRow(openTimed, d)}</div>` : ''}</section>`;
+  // 할 일: 빠른 추가 칸 → 시간을 정하지 않은 할 일 목록 (시간을 정한 할 일은 위 시간표에만, 두 번 보여 주지 않는다)
   h += `<section class="sec" id="secTask"><h3>할 일 <span class="cnt">${list.filter(t => t.done).length}/${list.length} 완료</span><button class="link ibtn" data-act="inbox">${IC.inbox}Inbox${ib ? ` <b class="nb">${ib}</b>` : ''}</button></h3>
     <div class="qa"><input id="qa" autocomplete="off" enterkeyhint="done" placeholder="할 일 적고 Enter" aria-label="할 일 빠르게 추가" aria-describedby="qaP"><button class="btn" data-act="new">자세히</button></div>
     <p class="hint" id="qaP">${esc(QA_HINT)}</p>
-    ${timed.length ? timelineHtml(d, timed) + (openTimed ? `<div class="tl tlsel">${taskRow(openTimed, d)}</div>` : '') : ''}
-    ${untimed.length ? `${timed.length ? '<p class="tlsub">시간을 정하지 않은 할 일</p>' : ''}<div class="tl">${untimed.map(t => taskRow(t, d)).join('')}</div>` : timed.length ? '' : '<p class="empty">이 날 할 일이 없어요. 위 칸에 적고 Enter를 누르면 바로 추가돼요.</p>'}</section>`;
+    ${untimed.length ? `${timed.length ? '<p class="tlsub">시간을 정하지 않은 할 일</p>' : ''}<div class="tl">${untimed.map(t => taskRow(t, d)).join('')}</div>` : timed.length ? '<p class="hint">시간을 정한 할 일은 위 시간표에 있어요.</p>' : '<p class="empty">이 날 할 일이 없어요. 위 칸에 적고 Enter를 누르면 바로 추가돼요.</p>'}</section>`;
 
   if (late.length) h += `<section class="sec" id="secLate"><h3>밀린 할 일 <span class="cnt late">${late.length}개</span></h3><div class="tl">${late.map(t => taskRow(t, d)).join('')}</div></section>`;
   // 하루 메모 + 기분 (마이루틴의 기분 기록)
@@ -2206,17 +2454,28 @@ const devFlag = (key, dflt) => { let mem = null; return { get: () => { if (mem !
   set: on => { mem = on; try { if (on === dflt) localStorage.removeItem(key); else localStorage.setItem(key, on ? '1' : '0'); } catch (e) {} } }; };
 const TL_FULL = devFlag('todo-planner-tlfull', false), TL_TIP = devFlag('todo-planner-tltip', true);
 const nowMin = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
-function timelineHtml(d, timed){
+// 시간표의 루틴 블록: 끌어 옮기지 않는다(오늘만인지 매일인지 헷갈리지 않게 시간은 루틴 창에서). 누르면 루틴 창, 동그라미는 도장
+function rBlockTl(r, d, s, e, L, Y){
+  const id = esc(r.id), st = rState(r, d), run = tmOn(r.id, d), live = run && !!TM.t0, tot = rStudy(r, d), g = r.mins * 60;
+  const top = Y(s) + 1, hgt = Math.max(Y(e) - Y(s), 30) - 2, short = hgt < 46;
+  const study = g || tot ? ` · <span data-tmr="${id}">${PL.fmtStudy(tot)}</span>${g ? ` / ${PL.fmtStudy(g)}` : ''}` : '';
+  return `<div class="tb rtb ${st}${short ? ' short' : ''}${live ? ' run' : ''}" data-rid="${id}" style="--cc:${rColor(r)};--col:${L.col};--cols:${L.cols};top:${top}px;height:${hgt}px">`
+    + `<button class="tk rk${st === 'done' ? ' on' : ''}" data-act="rtap" data-id="${id}" data-d="${d}" ${d > S.today ? 'disabled' : ''} aria-label="${esc(rTapLabel(r, d))}">${IC.check}</button>`
+    + `<button class="tbb" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog"><span class="tbt">${esc(r.title)}</span><span class="tbm"><span class="rtag">루틴</span> ${rSlot(r)}${study}${live ? ' · <b class="tbrun">재는 중</b>' : run ? ' · 멈춤' : ''}</span>${g && !short ? `<span class="tbp"><i data-tmb="${id}" style="width:${Math.min(100, Math.round(tot / g * 100))}%"></i></span>` : ''}<span class="sr">, 더 보기</span></button></div>`;
+}
+function timelineHtml(d, timed, rts = []){
   const T = S.today, isT = d === T, now = nowMin();
   const items = timed.map(t => { const s = PL.clockToMin(t.at); return { t, s, e: Math.min(s + (t.dur || 60), 1440) }; });
-  let h0 = Math.max(0, Math.floor(Math.min(...items.map(i => i.s)) / 60) - 1);
-  let h1 = Math.min(24, Math.ceil(Math.max(...items.map(i => i.e)) / 60) + 1);
+  const ritems = rts.map(r => { const s = PL.clockToMin(r.at); return { r, s, e: Math.min(s + (r.mins || 60), 1440) }; });
+  const all = [...items, ...ritems];
+  let h0 = Math.max(0, Math.floor(Math.min(...all.map(i => i.s)) / 60) - 1);
+  let h1 = Math.min(24, Math.ceil(Math.max(...all.map(i => i.e)) / 60) + 1);
   if (h1 - h0 < 6){ h1 = Math.min(24, h0 + 6); h0 = Math.max(0, h1 - 6); }
   if (isT && now >= h0 * 60 - 60 && now <= h1 * 60 + 60){ h0 = Math.min(h0, Math.floor(now / 60)); h1 = Math.max(h1, Math.min(24, Math.ceil(now / 60))); }
-  const lay = PL.layoutBlocks(items.map(i => ({ id: i.t.id, s: i.s, e: i.e })), 30);
+  const lay = PL.layoutBlocks([...items.map(i => ({ id: i.t.id, s: i.s, e: i.e })), ...ritems.map(i => ({ id: 'r:' + i.r.id, s: i.s, e: i.e }))], 30);
   const keep = isT && now >= h0 * 60 && now <= h1 * 60 ? [now] : [];
-  const folded = PL.tlSegments(items, keep, h0, h1, TL_H, TL_GAP, true), canFold = folded.some(x => x.gap);
-  const segs = TL_FULL.get() ? PL.tlSegments(items, keep, h0, h1, TL_H, TL_GAP, false) : folded;
+  const folded = PL.tlSegments(all, keep, h0, h1, TL_H, TL_GAP, true), canFold = folded.some(x => x.gap);
+  const segs = TL_FULL.get() ? PL.tlSegments(all, keep, h0, h1, TL_H, TL_GAP, false) : folded;
   const Y = m => PL.tlY(segs, m), last = segs[segs.length - 1], H = last.y + last.h;
   let g = '';
   for (const sg of segs){
@@ -2231,7 +2490,10 @@ function timelineHtml(d, timed){
       if (k < b) g += `<div class="hlx half" style="top:${y + TL_H / 2}px"></div>`;
     }
   }
-  for (const { t, s, e } of items){
+  const order = [...items, ...ritems].sort((a, b) => a.s - b.s || (a.r ? 0 : 1) - (b.r ? 0 : 1));
+  for (const it of order){
+    if (it.r){ g += rBlockTl(it.r, d, it.s, it.e, lay.get('r:' + it.r.id) || { col: 0, cols: 1 }, Y); continue; }
+    const { t, s, e } = it;
     const L = lay.get(t.id) || { col: 0, cols: 1 }, id = esc(t.id), open = S.open === t.id;
     const top = Y(s) + 1, hgt = Math.max(Y(e) - Y(s), 30) - 2;
     const late = !t.done && (t.due < T || (isT && e <= now)), short = hgt < 46, p = pct(t);
@@ -2242,7 +2504,7 @@ function timelineHtml(d, timed){
   }
   if (keep.length) g += `<div class="nowl" style="top:${Y(now)}px"><span class="nowt">${PL.fmtClock(now)}</span></div>`;
   const tip = isPhone() ? '블록을 꾹 누른 채 끌면 시간이 옮겨지고, 아래 손잡이를 끌면 길이가 바뀌어요.' : '블록을 끌면 시간이 옮겨지고, 아래 가장자리를 끌면 길이가 바뀌어요. 키보드: Alt+↑↓ 옮기기, Alt+Shift+↑↓ 길이.';
-  return `<div class="tlwrap">${TL_TIP.get() ? `<p class="hint tlhint">${tip} <button type="button" class="link" data-act="tltip">알겠어요</button></p>` : ''}${canFold ? `<div class="tlbar"><button type="button" class="link" data-act="${TL_FULL.get() ? 'tlfold' : 'tlfull'}" aria-pressed="${TL_FULL.get()}">${TL_FULL.get() ? '빈 시간 접기' : '빈 시간 펼치기'}</button></div>` : ''}<div class="tlg2" role="group" aria-label="${+d.slice(5, 7)}월 ${+d.slice(8)}일 시간표" data-h0="${h0}" data-h1="${h1}" data-seg="${esc(JSON.stringify(segs.map(x => [x.a, x.b, x.y, x.h, x.gap ? 1 : 0])))}" style="height:${H}px">${g}</div></div>`;
+  return `<div class="tlwrap">${items.length && TL_TIP.get() ? `<p class="hint tlhint">${tip}${ritems.length ? ' 루틴 블록의 시간은 루틴 창에서 바꿔요.' : ''} <button type="button" class="link" data-act="tltip">알겠어요</button></p>` : ''}${canFold ? `<div class="tlbar"><button type="button" class="link" data-act="${TL_FULL.get() ? 'tlfold' : 'tlfull'}" aria-pressed="${TL_FULL.get()}">${TL_FULL.get() ? '빈 시간 접기' : '빈 시간 펼치기'}</button></div>` : ''}<div class="tlg2" role="group" aria-label="${+d.slice(5, 7)}월 ${+d.slice(8)}일 시간표" data-h0="${h0}" data-h1="${h1}" data-seg="${esc(JSON.stringify(segs.map(x => [x.a, x.b, x.y, x.h, x.gap ? 1 : 0])))}" style="height:${H}px">${g}</div></div>`;
 }
 // 그 날의 루틴 묶음: 아침·오후·저녁·언제든으로 나눠 도장 찍기 (하루 페이지와 휴대폰 루틴 화면에서 함께 씀)
 function routineBlock(d, title){
@@ -2262,16 +2524,26 @@ function routineBlock(d, title){
   return h + '</section>';
 }
 // 루틴 한 줄: 도장 버튼 + 이름·연속 기록 + '⋯'(쉼·1회 빼기·고치기·메모)
+// 화면 읽기 프로그램용 도장 이름: 도장 안에 보이는 글자(3/8, 쉼)가 이름에 그대로 들어가게
+function rTapLabel(r, d){
+  const s = rState(r, d), e = r.log[d] || { n: 0 };
+  return s === 'rest' ? `${r.title} 쉼, 누르면 쉼을 풀고 기록` : r.goal > 1 ? `${r.title} ${e.n}/${r.goal}, 누르면 1회 추가` : s === 'done' ? `${r.title} 달성함, 누르면 취소` : `${r.title}, 누르면 달성`;
+}
+// 그날 공부 시간(초): 저장된 몫 + 지금 도는 타이머 몫
+const rStudy = (r, d) => ((r.log[d] && r.log[d].sec) || 0) + (tmOn(r.id, d) ? tmRun() : 0);
+// 도장 고리 채움(%): 횟수와 공부 시간(목표가 있을 때) 중 더 많이 한 쪽
+const rPct = (r, d) => { const e = r.log[d] || { n: 0 }, g = r.mins * 60; return Math.round(Math.min(1, Math.max(Math.min(e.n, r.goal) / r.goal, g ? rStudy(r, d) / g : 0)) * 100); };
+const rSlot = r => r.at ? `${r.at}–${PL.endClock(r.at, r.mins || 60)}` : '';
 function routineRow(r, d){
   const s = rState(r, d), e = r.log[d] || { n: 0, rest: false, memo: '' }, cv = rColor(r);
-  const p = Math.round(Math.min(e.n, r.goal) / r.goal * 100), fut = d > S.today, st = streak(r), id = esc(r.id);
+  const p = rPct(r, d), fut = d > S.today, st = streak(r), id = esc(r.id);
   const inner = s === 'done' ? stampSvg(S.set.stamp) : s === 'rest' ? '<span>쉼</span>' : r.goal > 1 ? `<span>${e.n}/${r.goal}</span>` : '';
-  // 화면 읽기 프로그램용 이름: 도장 안에 보이는 글자(3/8, 쉼)가 이름에 그대로 들어가게
-  const label = s === 'rest' ? `${r.title} 쉼, 누르면 쉼을 풀고 기록` : r.goal > 1 ? `${r.title} ${e.n}/${r.goal}, 누르면 1회 추가` : s === 'done' ? `${r.title} 달성함, 누르면 취소` : `${r.title}, 누르면 달성`;
+  const run = tmOn(r.id, d), live = run && !!TM.t0, tot = rStudy(r, d), g = r.mins * 60;
+  const study = g || tot ? `<span class="rsd${live ? ' run' : ''}">${live ? '재는 중 · ' : run ? '멈춤 · ' : ''}공부 <span data-tmr="${id}">${PL.fmtStudy(tot)}</span>${g ? ` / ${PL.fmtStudy(g)}` : ''}</span>` : '';
   return `<div class="rrow ${s}">
-    <button class="stamp ${s === 'done' ? 'done' : s === 'rest' ? 'rest' : ''}" style="--cc:${cv};--p:${p}" data-act="rtap" data-id="${id}" data-d="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(label)}"><b>${inner}</b></button>
-    <div><div class="rname">${esc(r.title)}${r.sample ? ' <span class="smp">예시</span>' : ''}</div><div class="rmeta">${st >= 2 ? `<span class="streak">${st}일 연속</span>` : ''}${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}${s === 'miss' ? '<span>못 함</span>' : ''}${e.memo ? `<span>${esc(e.memo)}</span>` : ''}</div></div>
-    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: 쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}순서, 메모, 고치기, 삭제">${IC.more}</button></div>
+    <button class="stamp ${s === 'done' ? 'done' : s === 'rest' ? 'rest' : ''}" style="--cc:${cv};--p:${p}" data-act="rtap" data-id="${id}" data-d="${d}"${run ? ` data-tmp="${id}"` : ''} ${fut ? 'disabled' : ''} aria-label="${esc(rTapLabel(r, d))}"><b>${inner}</b></button>
+    <div><div class="rname">${esc(r.title)}${r.sample ? ' <span class="smp">예시</span>' : ''}</div><div class="rmeta">${r.at ? `<span class="rtm">${IC.clock}${rSlot(r)}</span>` : ''}${study}${st >= 2 ? `<span class="streak">${st}일 연속</span>` : ''}${r.goal > 1 ? `<span>하루 ${r.goal}회</span>` : ''}${s === 'miss' ? '<span>못 함</span>' : ''}${e.memo ? `<span>${esc(e.memo)}</span>` : ''}</div></div>
+    <div class="racts"><button class="rmore" data-act="rmore" data-id="${id}" data-d="${d}" aria-haspopup="dialog" aria-label="${esc(r.title)} 더 보기: ${d === S.today ? '타이머, ' : ''}쉼, ${r.goal > 1 ? '1회 빼기, ' : ''}순서, 공부한 시간, 메모, 고치기, 삭제">${IC.more}</button></div>
   </div>`;
 }
 // 하루 목록의 순서: 안 끝난 일 먼저 → 시각이 있는 일은 시각 순 → 나머지는 중요도·목표 일자 순
@@ -2337,9 +2609,11 @@ function taskDetail(t, d){
 const $sheet = $('.sheet');
 function render(force){
   $sheet.dataset.v = S.view;                    // 휴대폰에서는 이 값으로 한 화면만 보여 준다 (CSS)
+  tmCheck();
   renderHeader();
   renderBoard();
   renderDay(force);
+  renderTmini();
   if ($('#idlg').open) renderInbox();
   syncHistory();
 }
@@ -2641,6 +2915,16 @@ $('#eform').addEventListener('submit', ev => {
 // ---- 루틴 만들기·수정 창 ----
 $('#rParts').insertAdjacentHTML('beforeend', PARTS.map(([k, n]) => `<label><input type="radio" name="rPart" value="${k}"><span>${n}</span></label>`).join(''));
 $('#rDays').insertAdjacentHTML('beforeend', [0, 1, 2, 3, 4, 5, 6].map(i => `<label><input type="checkbox" name="rDay" value="${i}"><span>${WD[i]}</span></label>`).join(''));
+// '얼마나' 고르기 (분). 다른 기기에서 목록에 없는 값으로 정했으면 그 값도 넣어 보여 준다
+const R_MINS = [0, 10, 15, 20, 30, 40, 45, 50, 60, 75, 90, 120, 150, 180, 210, 240, 300, 360, 420, 480];
+function setMins(v){
+  const list = R_MINS.includes(v) ? R_MINS : [...R_MINS, v].sort((a, b) => a - b);
+  $('#rMins').innerHTML = list.map(m => `<option value="${m}">${m ? PL.fmtDur(m) : '정하지 않음'}</option>`).join('');
+  $('#rMins').value = String(v);
+}
+// 몇 시에를 고르면 '언제 할까요'(아침·오후·저녁)도 그 시각에 맞춰 골라 둔다 (바꿀 수 있음)
+$('#rAt').addEventListener('change', () => { const p = PL.partOf($('#rAt').value); if (p) for (const x of $$('input[name=rPart]')) x.checked = x.value === p; });
+$('#rAtClr').addEventListener('click', () => { $('#rAt').value = ''; $('#rAt').focus(); });
 function openRoutineDlg(id, preset){
   const r = id ? findRoutine(id) : null, p = preset || {};
   S.editR = r ? r.id : null;
@@ -2651,6 +2935,8 @@ function openRoutineDlg(id, preset){
   const days = r ? r.days : (p.days || [0, 1, 2, 3, 4, 5, 6]);
   for (const x of $$('input[name=rDay]')) x.checked = days.includes(+x.value);
   $('#rGoal').value = r ? r.goal : (p.goal || 1);
+  $('#rAt').value = r ? r.at : (p.at || '');
+  setMins(r ? r.mins : (p.mins || 0));
   fillCats($('#rCat'), r ? r.cat : (p.cat || ''), false);
   $('#rStart').value = r ? r.start : S.today;
   $('#rMemo').value = r ? r.memo : '';
@@ -2677,6 +2963,8 @@ $('#rform').addEventListener('submit', e => {
   if (!days.length) return err('반복할 요일을 하루 이상 골라 주세요.');
   if (!(goal >= 1 && goal <= 20)) return err('하루 목표 횟수는 1부터 20 사이로 적어 주세요.');
   if (!isK(start)) return err('시작일을 골라 주세요.');
+  const atIn = $('#rAt').value, atMin = PL.clockToMin(atIn), mins = clamp(Math.round(Number($('#rMins').value) || 0), 0, 720);
+  if (atIn && atMin === null) return err('몇 시에를 다시 골라 주세요. 비우려면 지우기를 누르세요.');
   const isNew = !S.editR;
   const r = isNew ? normRoutine({ id: uid(), created: Date.now(), order: Date.now() }) : findRoutine(S.editR);
   if (!r){ $('#rdlg').close(); return; }
@@ -2684,18 +2972,18 @@ $('#rform').addEventListener('submit', e => {
   const yday = addK(S.today, -1);
   Object.assign(r, {
     title: title.slice(0, 60), part: ($('input[name=rPart]:checked') || { value: 'any' }).value, days, goal,
-    cat: $('#rCat').value, start, memo: $('#rMemo').value.slice(0, 1000),
+    cat: $('#rCat').value, start, memo: $('#rMemo').value.slice(0, 1000), at: atMin === null ? '' : PL.fmtClock(atMin), mins,
     end: stop ? (r.end || (yday < start ? start : yday)) : ''      // 그만두면 어제까지만 해야 하는 날로 셈
   });
   if (isNew) markReal();
   saveRoutine(r);
   $('#rdlg').close();
   render(true);
-  toast(isNew ? `‘${r.title}’ 루틴을 만들었어요. 하루 화면에서 도장을 찍어 보세요.` : stop ? '루틴을 그만두었어요. 기록은 루틴 화면 아래에 남아 있어요.' : '루틴을 고쳤어요.');
+  toast(isNew ? (r.at ? `‘${r.title}’ 루틴을 만들었어요. 하루 화면 시간표에도 나와요.` : `‘${r.title}’ 루틴을 만들었어요. 하루 화면에서 도장을 찍어 보세요.`) : stop ? '루틴을 그만두었어요. 기록은 루틴 화면 아래에 남아 있어요.' : '루틴을 고쳤어요.');
 });
 
 // ---- 버전 ----
-const APP_VER = '투두 플래너 v3.6 · 2026-12-21';
+const APP_VER = '투두 플래너 v3.7 · 2026-12-22';
 // ---- 찾기: 할 일(제목·메모·일별 기록·세부 단계), 주요 날짜, 루틴, 하루 메모 ----
 function openSearch(){
   $('#qIn').value = '';
@@ -2821,8 +3109,16 @@ const longDate = d => `${+d.slice(5, 7)}월 ${+d.slice(8)}일 ${WD[wdOf(d)]}요�
 function openRoutineActions(id, d){
   const r = findRoutine(id);
   if (!r) return;
-  const e = r.log[d] || { n: 0, rest: false, memo: '' }, fut = d > S.today;
-  S.ra = { id, d, memo: e.memo || '' };
+  // 이 루틴 타이머가 도는 중이면 지금까지 몫을 먼저 저장해 둔다 (고칠 칸에 보이는 시간 = 타이머 시간)
+  if (tmOn(id, d) && TM.t0 && tmCommit(true)) render(true);
+  const e = r.log[d] || { n: 0, rest: false, memo: '' }, fut = d > S.today, sec = e.sec || 0, run = tmOn(id, d);
+  S.ra = { id, d, memo: e.memo || '', sec };
+  $('#raTimer').hidden = d !== S.today;
+  $('#raTimerT').textContent = run && TM.t0 ? '타이머 멈춤' : run ? '타이머 계속' : '타이머 시작';
+  $('#raStudy').hidden = fut;
+  $('#raH').value = Math.floor(sec / 3600);
+  $('#raM').value = Math.floor(sec / 60) % 60;
+  $('#raStudyS').textContent = (r.mins ? `목표 ${PL.fmtStudy(r.mins * 60)}. ` : '') + (run && TM.t0 ? '타이머가 도는 중이에요. 고친 시간에 지금부터 잰 시간이 더해져요.' : '타이머로 잰 시간이 여기에 쌓여요. 잘못 쟀다면 고쳐 주세요.');
   $('#raT').textContent = r.title;
   $('#raD').textContent = longDate(d) + (d === S.today ? ', 오늘' : '') + (fut ? ' — 앞으로 올 날이라 기록은 그날 남길 수 있어요.' : '');
   $('#raRest').hidden = fut;
@@ -2862,11 +3158,16 @@ $('#radlg').addEventListener('close', () => {
   const a = S.ra;
   S.ra = null;
   if (!a || a.d > S.today) return;
+  // 공부한 시간: 분 단위로 달라졌을 때만 고친다 (초 단위 나머지는 그대로 두려고)
+  const hv = Math.round(Number($('#raH').value)), mv = Math.round(Number($('#raM').value));
+  const ns = (Number.isFinite(hv) ? clamp(hv, 0, 24) : 0) * 3600 + (Number.isFinite(mv) ? clamp(mv, 0, 59) : 0) * 60;
+  if (Math.floor(ns / 60) !== Math.floor(a.sec / 60)) studyRoutine(a.id, a.d, Math.min(86400, ns));
   const v = $('#raMemo').value.trim().slice(0, 300);
   if (v !== a.memo.trim()){ memoRoutine(a.id, a.d, v); render(true); }
 });
 $('#raform').addEventListener('submit', e => { e.preventDefault(); closeRoutineActions(); });
 $('#raRest').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); restRoutine(a.id, a.d); } });
+$('#raTimer').addEventListener('click', () => { const a = S.ra; if (!a) return; closeRoutineActions(); if (tmOn(a.id) && TM.t0) tmPause(); else tmStart(a.id); });
 $('#raMinus').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); minusRoutine(a.id, a.d); } });
 $('#raEdit').addEventListener('click', () => { const a = S.ra; if (a){ closeRoutineActions(); openRoutineDlg(a.id); } });
 // 삭제: 창이 닫히며 메모를 저장하지 않게 S.ra를 먼저 비운다 (지운 루틴이 메모 저장으로 되살아나지 않게)
@@ -3068,6 +3369,22 @@ const SW_OK = 'serviceWorker' in navigator && document.querySelector('link[rel="
 if (SW_OK){
   const reg = () => navigator.serviceWorker.register('sw.js').catch(() => {});
   if (document.readyState === 'complete') reg(); else addEventListener('load', reg);
+  // 새 판이 배포되어 서비스 워커가 바뀌면(처음 설치는 빼고) 새로 고침을 권한다.
+  // 오래 열어 둔 화면이 옛 판으로 기록을 고치면 새 판에서 생긴 항목(예: 루틴 시간)이 빠질 수 있어서다.
+  const hadCtl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtl || S.noteAct === 'reload') return;
+    S.note = '새 판이 나왔어요. 새로 고침하면 바로 쓸 수 있어요. (열어 둔 옛 화면으로 고치면 새 기능의 기록이 빠질 수 있어요)';
+    S.noteAct = 'reload';
+    if (S.ready) render(true);
+  });
+  // 화면을 다시 볼 때 30분에 한 번 새 판이 있는지 물어본다 (브라우저가 스스로 확인하는 것보다 빠르게)
+  let swAsked = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || Date.now() - swAsked < 30 * 60000) return;
+    swAsked = Date.now();
+    navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+  });
 }
 function drawIcon(){
   // 아이콘 '달력 + 체크 도장': 가운데가 (0,0)인 512칸 좌표로 그린다.
@@ -3274,7 +3591,8 @@ const CLOUD_NOTE = {
 function cloudState(s){
   const was = Cloud.state, before = S.note;
   Cloud.state = s;
-  if (CLOUD_NOTE[s]){ S.note = CLOUD_NOTE[s]; S.noteAct = 'cloud'; }
+  if (S.noteAct === 'reload'){ /* 새 판 알림이 먼저 — 덮지 않는다 */ }
+  else if (CLOUD_NOTE[s]){ S.note = CLOUD_NOTE[s]; S.noteAct = 'cloud'; }
   else if (S.noteAct === 'cloud'){ S.note = ''; S.noteAct = ''; }
   setSync(Store.kind);
   // 안내 띠·백업 알림이 연결 상태에 따라 달라지므로 상태가 바뀌면 다시 그린다
@@ -3301,7 +3619,11 @@ function cloudMerge(key, theirs, mine, mineNewer){
     for (const d of new Set([...Object.keys(a), ...Object.keys(b)])){
       const x = a[d], y = b[d];
       const best = !x ? y : !y ? x : (Number(y.n) || 0) > (Number(x.n) || 0) ? y : x;
-      log[d] = x && y ? { ...best, memo: best.memo || x.memo || y.memo || '' } : best;
+      if (x && y){
+        const sec = Math.max(Number(x.sec) || 0, Number(y.sec) || 0);
+        log[d] = { ...best, memo: best.memo || x.memo || y.memo || '' };
+        if (sec) log[d].sec = sec; else delete log[d].sec;
+      } else log[d] = best;
     }
     return { ...win, log };
   }
@@ -3940,11 +4262,18 @@ document.addEventListener('click', e => {
     case 'hide-sample': hideSample(); break;
     case 'tlfull': case 'tlfold': { TL_FULL.set(act === 'tlfull'); render(true); const b = $day.querySelector('.tlbar .link'); if (b) b.focus(); break; }
     case 'motto-next': mottoShift++; render(true); $day.querySelector('.mnext')?.focus(); break;
+    case 'tm-start': { const sel = $('#tmSel'); if (sel && sel.value) tmStart(sel.value); $day.querySelector('[data-act=tm-pause]')?.focus(); break; }
+    case 'tm-pause': { const mini = !!el.closest('#tmini'); tmPause(); (mini ? $('#tmini [data-act=tm-resume]') : $day.querySelector('[data-act=tm-resume]'))?.focus(); break; }
+    case 'tm-resume': { const mini = !!el.closest('#tmini'); tmResume(); (mini ? $('#tmini [data-act=tm-pause]') : $day.querySelector('[data-act=tm-pause]'))?.focus(); break; }
+    case 'tm-stop': tmStop(); $day.querySelector('#tmSel')?.focus(); break;
+    case 'tm-go': S.sel = S.cursor = S.today; S.open = null; if (S.view !== 'day') setView('day'); else render(true); scrollTo(0, 0); $day.querySelector('#secTimer [data-act]')?.focus(); break;
+    case 'tm-fix': { const a = TM ? { id: TM.rid, d: TM.d } : null; tmStop(); if (a && findRoutine(a.id)){ openRoutineActions(a.id, a.d); $('#raH').focus(); $('#raH').select(); } break; }
     case 'tltip': TL_TIP.set(false); render(true); toast('안내를 닫았어요. 사용법(?)에서 다시 볼 수 있어요.'); break;
     case 'moved-hide': S.set.movedHide = true; saveSet(); render(true); toast('안내를 닫았어요. 설정의 ‘여러 기기에서 쓰기’에서 다시 볼 수 있어요.'); break;
     case 'settings': openSettings(); break;
     case 'search': openSearch(); break;
     case 'help': openHelp(); break;
+    case 'reload': location.reload(); break;
     case 'cloud': openCloud(); break;
     case 'qgo': goResult(el.dataset.type, id, d); break;
     // ---- 루틴 ----
@@ -4133,6 +4462,7 @@ document.addEventListener('pointerdown', e => {
   if (TD || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const blk = e.target.closest && e.target.closest('.tb');
   if (!blk || e.target.closest('.tk')) return;
+  if (blk.classList.contains('rtb')){ rtbHold(e); return; }
   const g = blk.closest('.tlg2');
   if (!g) return;
   const grip = !!e.target.closest('.tbr');
@@ -4140,6 +4470,20 @@ document.addEventListener('pointerdown', e => {
   if (grip) tdActivate();                                                    // 아래 가장자리는 바로 끌 수 있다
   else if (e.pointerType !== 'mouse') TD.timer = setTimeout(tdActivate, 380);  // 터치는 꾹 눌러야 옮기기 시작
 });
+// 루틴 블록을 꾹 누르거나(터치) 끌려고 하면(마우스) 한 번 알려 준다
+let RH = null;
+function rtbHold(e){
+  clearTimeout(RH && RH.t);
+  RH = { pid: e.pointerId, x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse', t: e.pointerType === 'mouse' ? 0 : setTimeout(rtbTell, 450) };
+}
+function rtbTell(){ RH = null; toast('루틴 블록은 끌어서 옮기지 않아요. 시간은 루틴 창(눌러서 고치기)에서 바꿔요.'); }
+document.addEventListener('pointermove', e => {
+  if (!RH || e.pointerId !== RH.pid) return;
+  const dist = Math.hypot(e.clientX - RH.x, e.clientY - RH.y);
+  if (RH.mouse && dist > 6){ rtbTell(); tdEnd = Date.now(); }                // 끌었으면 뒤따르는 click(창 열기)은 무시
+  else if (!RH.mouse && dist > 8){ clearTimeout(RH.t); RH = null; }          // 손가락이 움직이면 스크롤
+});
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, e => { if (RH && e.pointerId === RH.pid){ clearTimeout(RH.t); RH = null; } });
 document.addEventListener('pointermove', e => {
   if (!TD || e.pointerId !== TD.pid) return;
   const dy = e.clientY - TD.y0, dist = Math.hypot(e.clientX - TD.x0, dy);
@@ -4170,6 +4514,7 @@ document.addEventListener('keydown', e => {
   const b = e.target.closest && e.target.closest('.tb .tbb');
   if (!b) return;
   const blk = b.closest('.tb'), g = blk.closest('.tlg2');
+  if (blk.classList.contains('rtb')){ e.preventDefault(); toast('루틴 블록의 시간은 루틴 창에서 바꿔요.'); return; }
   if (!g) return;
   e.preventDefault();
   const s = +blk.dataset.s, d = +blk.dataset.dur, dir = e.key === 'ArrowUp' ? -SNAP : SNAP, h0 = +g.dataset.h0, h1 = +g.dataset.h1;

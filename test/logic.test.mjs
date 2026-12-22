@@ -310,3 +310,33 @@ test('시간표 접기: 2시간 넘게 빈 시간은 한 줄로, 1시간 빈 시
   assert.ok(!keepNow.some(g => g.gap && g.a <= 750 && 750 < g.b));
   assert.equal(L.tlSegments([{ s: 600, e: 1260 }], [], 9, 22, 56, 34, true).some(g => g.gap), false); // 빈 시간이 없으면 접을 것도 없음
 });
+
+test('공부 시간(v3.7): 시각 → 시간대, 글자 모양', () => {
+  assert.equal(L.partOf('06:30'), 'am');
+  assert.equal(L.partOf('11:59'), 'am');
+  assert.equal(L.partOf('12:00'), 'pm');                 // 정오부터 오후
+  assert.equal(L.partOf('17:59'), 'pm');
+  assert.equal(L.partOf('18:00'), 'eve');                // 18시부터 저녁
+  assert.equal(L.partOf(''), '');
+  assert.equal(L.partOf('25:00'), '');
+  assert.equal(L.fmtStudy(0), '0분');
+  assert.equal(L.fmtStudy(59), '0분');                   // 1분이 안 되면 0분
+  assert.equal(L.fmtStudy(60), '1분');
+  assert.equal(L.fmtStudy(4523), '1시간 15분');           // 초는 버림
+  assert.equal(L.fmtStudy(3 * 3600), '3시간');
+  assert.equal(L.fmtStudy(-5), '0분');
+  assert.equal(L.fmtClk(0), '0:00:00');
+  assert.equal(L.fmtClk(307), '0:05:07');                // 시각(5:07)과 헷갈리지 않게 언제나 시:분:초
+  assert.equal(L.fmtClk(3600), '1:00:00');
+  assert.equal(L.fmtClk(4523.9), '1:15:23');            // 소수점 아래는 버림
+  assert.equal(L.fmtClk(36000 + 61), '10:01:01');
+});
+
+test('공부 시간(v3.7): 목표를 "이번에" 채웠을 때만 도장', () => {
+  const g = 3 * 3600;
+  assert.equal(L.crossed(3599 * 3, 3 * 3600, g), true);   // 못 미침 → 채움
+  assert.equal(L.crossed(0, g + 50, g), true);
+  assert.equal(L.crossed(g, g + 600, g), false);          // 이미 채운 뒤 더 공부: 다시 찍지 않음
+  assert.equal(L.crossed(100, g - 1, g), false);          // 아직 못 채움
+  assert.equal(L.crossed(0, 99999, 0), false);            // 목표가 없으면 도장 없음
+});
