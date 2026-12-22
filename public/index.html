@@ -746,6 +746,8 @@ label.ck input{width:20px;height:20px;flex:none;accent-color:var(--cover)}
 .tb.rtb.done .tbt{text-decoration:none}
 .tb.rtb.rest{opacity:.7}
 .tb.rtb.run{box-shadow:inset 4px 0 0 var(--cc),inset 0 0 0 2px var(--cc)}
+.tb.rtb .tbm{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.tb.rtb:not(.short) .tbm{white-space:normal}   /* 키 큰 루틴 블록은 '재는 중'까지 줄을 바꿔 다 보이게 */
 .rtag{display:inline-block;padding:0 6px;border-radius:6px;background:color-mix(in srgb,var(--cc) 22%,var(--paper));color:var(--ink);font-size:12px;font-weight:700;line-height:18px}
 .tbrun{color:var(--ink)}
 .rk.on::before{background:var(--ok);border-color:var(--ok)}
